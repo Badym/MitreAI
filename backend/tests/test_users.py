@@ -1,8 +1,36 @@
 from httpx import AsyncClient
 
-from tests.helpers import USER_PASSWORD, create_user, login
+from tests.helpers import USER_PASSWORD, create_user, login, login_headers
 
 MISSING_ID = "6a0000000000000000000000"
+
+
+async def test_password_reset_ends_existing_sessions(
+    client: AsyncClient, admin_headers: dict[str, str]
+) -> None:
+    user_id = (await create_user(client, admin_headers, "jan@example.com")).json()["id"]
+    old_session = await login_headers(client, "jan@example.com", USER_PASSWORD)
+
+    await client.patch(
+        f"/api/users/{user_id}", json={"password": "nowe-haslo-123"}, headers=admin_headers
+    )
+
+    assert (await client.get("/api/auth/me", headers=old_session)).status_code == 401
+    new_session = await login_headers(client, "jan@example.com", "nowe-haslo-123")
+    assert (await client.get("/api/auth/me", headers=new_session)).status_code == 200
+
+
+async def test_changing_display_name_keeps_sessions(
+    client: AsyncClient, admin_headers: dict[str, str]
+) -> None:
+    user_id = (await create_user(client, admin_headers, "jan@example.com")).json()["id"]
+    session = await login_headers(client, "jan@example.com", USER_PASSWORD)
+
+    await client.patch(
+        f"/api/users/{user_id}", json={"display_name": "Jan Nowak"}, headers=admin_headers
+    )
+
+    assert (await client.get("/api/auth/me", headers=session)).status_code == 200
 
 
 async def test_admin_creates_user_who_can_log_in(

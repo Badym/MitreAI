@@ -23,6 +23,7 @@ class User(Document):
     display_name: str
     role: UserRole = UserRole.USER
     is_active: bool = True
+    token_version: int = 0
     created_at: datetime = Field(default_factory=utc_now)
     last_login_at: datetime | None = None
 

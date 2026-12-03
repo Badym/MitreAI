@@ -19,7 +19,7 @@ Działający backend aplikacji czatu w stylu ChatGPT, gotowy pod późniejsze po
 |---|---|
 | Baza danych | MongoDB |
 | Logowanie | Dowolny e-mail i hasło, hasło hashowane (argon2) |
-| Zakładanie kont | Tylko administrator, brak samodzielnej rejestracji |
+| Zakładanie kont | Rejestracja dla każdego (wyłącznik `REGISTRATION_ENABLED`); administrator może dodatkowo zakładać i edytować konta (zmiana z 2026-12-03, wcześniej tylko administrator) |
 | „Sesja” | Jedna rozmowa (czat); osobnej tabeli sesji logowania nie ma |
 | „Opcje gadania” | Wybór modelu |
 | Dokumenty | Osobna kolekcja `documents` powiązana z wiadomością (`message_id`), pliki w GridFS |
@@ -168,7 +168,7 @@ erDiagram
 - `POST /auth/login` przyjmuje formularz OAuth2 (`username` = e-mail, `password`) i zwraca token JWT. Dzięki temu w Swaggerze działa przycisk „Authorize”.
 - Token zawiera `sub` (id użytkownika) i `exp` (domyślnie 60 minut). Przy każdym żądaniu sprawdzamy, czy konto istnieje i jest aktywne.
 - Hasła hashujemy argon2 przez `pwdlib`. Hasło w postaci jawnej nigdzie nie jest zapisywane ani logowane.
-- Nie ma samodzielnej rejestracji. Konta tworzy administrator przez `POST /users`.
+- Każdy może założyć konto przez `POST /api/auth/register` (rola `user`, od razu token). Rejestrację wyłącza `REGISTRATION_ENABLED=false` (wtedy 403). Administrator może też tworzyć konta przez `POST /api/users`.
 - Pierwsze konto administratora powstaje przy starcie aplikacji ze zmiennych `ADMIN_EMAIL` i `ADMIN_PASSWORD`, ale tylko jeśli w bazie nie ma jeszcze żadnego admina.
 - Konta nieaktywnego (`is_active = false`) nie da się użyć do logowania ani z wcześniej wydanym tokenem.
 - Dostęp do cudzej rozmowy, wiadomości albo dokumentu zwraca 404, a nie 403. Nie zdradzamy w ten sposób, że zasób istnieje.
@@ -180,6 +180,8 @@ erDiagram
 |---|---|---|---|
 | GET | `/health` | publiczny | Stan aplikacji i połączenia z bazą |
 | POST | `/auth/login` | publiczny | Logowanie, zwraca token JWT |
+| POST | `/auth/register` | publiczny | Rejestracja konta `user`, zwraca token JWT |
+| GET | `/auth/options` | publiczny | Czy rejestracja jest włączona |
 | GET | `/auth/me` | zalogowany | Dane bieżącego użytkownika |
 | POST | `/users` | admin | Utworzenie konta |
 | GET | `/users` | admin | Lista kont |
@@ -277,6 +279,7 @@ Gałęzie: `feature/...` → `develop` → `main`. Każdy krok to osobny commit.
 4. **Użytkownicy (zrobione):** endpointy admina.
 5. **Rozmowy (zrobione):** CRUD i sprawdzanie właściciela.
 6. **Wiadomości (zrobione):** wysyłanie promptu, atrapa modelu, `/models`. Prompt jest formularzem bez plików; pliki dojdą w kroku 7.
+6a. **Rejestracja (zrobione):** `/auth/register` i `/auth/options`, wyłącznik w `.env`, strona `/register` we frontendzie.
 7. **Dokumenty:** upload w wysyłce promptu, pobieranie, kaskadowe usuwanie.
 8. **Testy i README:** scenariusze z sekcji 11, instrukcja uruchomienia.
 

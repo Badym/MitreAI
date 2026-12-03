@@ -23,6 +23,7 @@
    | `JWT_SECRET` | losowy ciąg, co najmniej 32 znaki: `openssl rand -hex 32` |
    | `ADMIN_EMAIL` | e-mail pierwszego administratora |
    | `ADMIN_PASSWORD` | hasło pierwszego administratora |
+   | `REGISTRATION_ENABLED` | `true` (każdy może założyć konto na `/register`) albo `false` (konta zakłada tylko admin) |
    | `AVAILABLE_MODELS` | opcjonalnie: lista modeli w formacie JSON, pierwszy jest domyślny (domyślnie `["mock-small","mock-large"]`) |
 
    Plik `.env` jest w `.gitignore` i nie trafia do repozytorium.
@@ -35,7 +36,7 @@
 
    Kontenery startują po kolei: `mongo`, potem `backend` (gdy baza odpowiada), potem `frontend` (gdy backend odpowiada). Przy pierwszym starcie backend zakłada konto administratora z `.env`.
 
-4. Otwórz aplikację i zaloguj się danymi administratora. Wpisz opis komponentu i naciśnij Enter: rozmowa pojawi się w panelu bocznym, a odpowie atrapa modelu.
+4. Otwórz aplikację i zaloguj się danymi administratora albo załóż własne konto przez „Zarejestruj się” na ekranie logowania. Wpisz opis komponentu i naciśnij Enter: rozmowa pojawi się w panelu bocznym, a odpowie atrapa modelu.
 
 ## Adresy
 
@@ -57,9 +58,9 @@ Wszystkie porty są wystawione tylko na `127.0.0.1`. Zmienisz je w `.env` (`FRON
 
 ## Szybki test API w Swaggerze
 
-1. Zaloguj się jako administrator (**Authorize**, jak wyżej).
-2. `POST /api/users`: załóż konto, np. `{"email": "jan@example.com", "password": "haslo-jana-123", "display_name": "Jan"}`.
-3. Kliknij **Authorize** → **Logout** i zaloguj się jako `jan@example.com`.
+1. `POST /api/auth/register`: załóż konto, np. `{"email": "jan@example.com", "password": "haslo-jana-123", "display_name": "Jan"}`. Bez logowania, odpowiedź zawiera od razu token.
+2. Kliknij **Authorize** i zaloguj się jako `jan@example.com` (Swagger nie bierze tokenu z odpowiedzi rejestracji automatycznie).
+3. Konto może też założyć administrator przez `POST /api/users` (po zalogowaniu jako admin).
 4. `POST /api/conversations` z pustym `{}`: zapamiętaj `id` z odpowiedzi.
 5. `POST /api/conversations/{conversation_id}/messages`: wpisz `id`, w `content` dowolny opis komponentu, `model` zostaw pusty albo wpisz `mock-large`.
 6. W odpowiedzi `assistant_message.content` to „Odpowiedź z modelu …”, a `conversation.title` to początek Twojego promptu.
@@ -142,4 +143,6 @@ npm run lint && npm run build
 | `port is already allocated` | Port jest zajęty przez inny program. Zmień `FRONTEND_PORT`, `BACKEND_PORT` lub `MONGO_PORT` w `.env`. |
 | Testy kończą się `ServerSelectionTimeoutError` | MongoDB nie działa. Uruchom `docker compose up -d mongo`. |
 | Wysłanie promptu zwraca 422 „Nieznany model” | Nazwa modelu nie jest na liście `AVAILABLE_MODELS`. Sprawdź `GET /api/models`. |
+| Strona `/register` pokazuje „Rejestracja jest wyłączona” | W `.env` jest `REGISTRATION_ENABLED=false`. Ustaw `true` i zrestartuj backend: `docker compose up -d backend`. |
+| Docker Desktop od razu się zamyka z błędem o pliku `dockerInference` | Po poprzedniej sesji został zablokowany plik gniazda. Zamknij Docker Desktop, przemianuj katalog `%LOCALAPPDATA%\Docker\run` (np. na `run.stary`) i uruchom Dockera ponownie; założy nowy katalog. |
 | Frontend pokazuje „Backend niedostępny” | Backend nie działa albo jeszcze startuje. Sprawdź `docker compose ps` i `docker compose logs backend`. |

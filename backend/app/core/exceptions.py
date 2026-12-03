@@ -20,5 +20,10 @@ class ConflictError(AppError):
     pass
 
 
+class EmailTakenError(ConflictError):
+    def __init__(self) -> None:
+        super().__init__("Użytkownik o tym adresie e-mail już istnieje")
+
+
 class InvalidRequestError(AppError):
     pass

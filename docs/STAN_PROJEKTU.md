@@ -2,7 +2,7 @@
 
 Ten plik opisuje, co już działa, jak to działa i co zostało do zrobienia. Jest aktualizowany przy każdej zmianie w projekcie.
 
-- Ostatnia aktualizacja: 2026-11-19
+- Ostatnia aktualizacja: 2026-12-03
 - Gałąź robocza backendu: `feature/backend`
 - Plan całości: [PLAN_BACKEND.md](PLAN_BACKEND.md), uruchamianie: [URUCHOMIENIE.md](URUCHOMIENIE.md)
 
@@ -18,7 +18,8 @@ Ten plik opisuje, co już działa, jak to działa i co zostało do zrobienia. Je
 | 6. Wiadomości: wysyłanie promptu, atrapa modelu, lista modeli (API) | zrobione |
 | 7. Dokumenty: pliki dołączane do promptu (GridFS) | do zrobienia (czeka na decyzję o typach plików i limicie) |
 | 8. Frontend czatu: lista rozmów, czat, wybór modelu, menu na telefon | zrobione |
-| 9. Frontend: panel administratora (zakładanie i edycja kont) | do zrobienia |
+| 9. Frontend: panel administratora (zakładanie i edycja kont) | niepotrzebny na razie: konta zakłada się przez rejestrację, admin ma Swaggera |
+| 10. Rejestracja: API z wyłącznikiem w `.env`, strona `/register` | zrobione |
 | Później: prawdziwe modele LLM i RAG nad MITRE ATT&CK | do ustalenia |
 
 ## Dostępne endpointy
@@ -27,6 +28,8 @@ Ten plik opisuje, co już działa, jak to działa i co zostało do zrobienia. Je
 |---|---|---|---|
 | GET | `/api/health` | publiczny | Stan aplikacji i bazy: 200 albo 503, gdy baza nie odpowiada |
 | POST | `/api/auth/login` | publiczny | Logowanie (formularz: `username` = e-mail, `password`), zwraca token JWT |
+| POST | `/api/auth/register` | publiczny | Rejestracja (JSON: `email`, `password`, `display_name`), zakłada konto `user` i zwraca token; 403, gdy rejestracja wyłączona |
+| GET | `/api/auth/options` | publiczny | Czy rejestracja jest włączona (`registration_enabled`) |
 | GET | `/api/auth/me` | zalogowany | Dane zalogowanego użytkownika |
 | POST | `/api/users` | admin | Załóż konto (e-mail, hasło min. 8 znaków, nazwa, rola) |
 | GET | `/api/users` | admin | Lista kont, od najstarszego |
@@ -50,10 +53,10 @@ Każdy błąd aplikacji ma postać `{"detail": "komunikat po polsku"}`.
 | Kod | Kiedy |
 |---|---|
 | 401 | brak tokenu, token nieważny lub wygasły, złe dane logowania, konto nieaktywne |
-| 403 | zwykły użytkownik próbuje operacji administratora |
+| 403 | zwykły użytkownik próbuje operacji administratora; rejestracja przy `REGISTRATION_ENABLED=false` |
 | 404 | zasób nie istnieje albo należy do innego użytkownika |
 | 409 | e-mail jest już zajęty; admin próbuje zablokować siebie albo odebrać sobie rolę |
-| 422 | błędne dane wejściowe (np. za krótkie hasło, pusty prompt, nieznany model). Przy błędach walidacji FastAPI `detail` jest listą pól. |
+| 422 | błędne dane wejściowe (np. za krótkie hasło, pusty prompt, nieznany model, dodatkowe pole `role` w rejestracji). Przy błędach walidacji FastAPI `detail` jest listą pól; frontend pokazuje wtedy „Sprawdź poprawność wpisanych danych”. |
 
 ## Jak to działa
 
@@ -91,24 +94,39 @@ Pozostałe elementy:
 1. Użytkownik wysyła e-mail i hasło z formularza na `/login`. Frontend robi `POST /api/auth/login` jako formularz (`username`, `password`).
 2. `AuthService.login`:
    - zamienia e-mail na małe litery i szuka konta,
-   - sprawdza hasło przez argon2. Gdy konto nie istnieje, i tak liczy hash na sztucznym haśle, żeby czas odpowiedzi nie zdradzał, czy e-mail jest w bazie,
+   - od razu odrzuca hasło dłuższe niż 128 znaków (ten sam błąd 401, bez liczenia hasha),
+   - sprawdza hasło przez argon2 w puli wątków (`run_in_threadpool`), żeby liczenie hasha nie blokowało innych żądań. Gdy konto nie istnieje, i tak liczy hash na sztucznym haśle, żeby czas odpowiedzi nie zdradzał, czy e-mail jest w bazie,
    - przy złym e-mailu i przy złym haśle zwraca ten sam błąd 401 „Nieprawidłowy e-mail lub hasło”,
    - odrzuca konto nieaktywne,
-   - zapisuje `last_login_at` i wystawia token JWT (HS256, `sub` = id użytkownika, ważny `JWT_EXPIRE_MINUTES` minut).
+   - zapisuje `last_login_at` i wystawia token JWT (HS256, `sub` = id użytkownika, `ver` = wersja tokenu konta, ważny `JWT_EXPIRE_MINUTES` minut).
 3. Frontend zapisuje token w `localStorage` (klucz `mitreai.accessToken`), pobiera `GET /api/auth/me` i zapamiętuje użytkownika w `AuthProvider`.
 4. Każde kolejne żądanie z frontendu ma nagłówek `Authorization: Bearer <token>`, który dokleja `api/client.ts`.
-5. Po stronie backendu chroniony endpoint korzysta z `CurrentUserDep`. Ta zależność odczytuje token, sprawdza podpis i datę ważności, ładuje użytkownika z bazy i sprawdza, czy konto jest aktywne. Dzięki temu dezaktywacja konta odcina dostęp od razu, także z wcześniej wydanym tokenem.
+5. Po stronie backendu chroniony endpoint korzysta z `CurrentUserDep`. Ta zależność odczytuje token, sprawdza podpis i datę ważności, ładuje użytkownika z bazy i sprawdza, czy konto jest aktywne i czy `ver` z tokenu równa się `token_version` konta. Dzięki temu dezaktywacja konta i zmiana hasła odcinają dostęp od razu, także z wcześniej wydanym tokenem.
 6. Endpointy administratora korzystają z `AdminUserDep`, która dodatkowo wymaga roli `admin` (inaczej 403).
 7. Po odświeżeniu strony `AuthProvider` odczytuje token z `localStorage` i pyta `/api/auth/me`. Gdy token wygasł, usuwa go i `RequireAuth` przenosi na `/login`.
 8. Wylogowanie usuwa token z przeglądarki.
 
 ### Konta użytkowników
 
-- Przy każdym starcie backend sprawdza, czy w bazie jest jakikolwiek administrator. Jeśli nie ma, zakłada konto z `ADMIN_EMAIL` i `ADMIN_PASSWORD`. Restart nie tworzy duplikatów.
-- Samodzielnej rejestracji nie ma. Konta zakłada administrator przez `POST /api/users`. E-mail jest zapisywany małymi literami i musi być unikalny (409 przy duplikacie).
-- `PATCH /api/users/{id}` zmienia tylko przesłane pola. Nowe hasło jest od razu hashowane. Dezaktywacja (`is_active: false`) odcina dostęp natychmiast.
+- Przy każdym starcie backend sprawdza, czy w bazie jest aktywny administrator. Jeśli nie ma, zakłada konto z `ADMIN_EMAIL` i `ADMIN_PASSWORD`. Restart nie tworzy duplikatów.
+- Jeśli adres z `ADMIN_EMAIL` ma już zwykłe konto (np. ktoś je zarejestrował), backend nie nadaje mu automatycznie roli admina, bo dałoby to uprawnienia obcej osobie. Zapisuje ostrzeżenie w logach i normalnie startuje; trzeba wtedy ustawić inny `ADMIN_EMAIL` albo nadać rolę ręcznie w bazie.
+- Konto można założyć samemu przez rejestrację (opis niżej) albo może je założyć administrator przez `POST /api/users`. E-mail jest zapisywany małymi literami i musi być unikalny (409 przy duplikacie).
+- Zajęty e-mail jest wykrywany dwa razy: `UserService.create_user` sprawdza go przed liczeniem hasha (szybka odpowiedź 409), a unikalny indeks w bazie łapie przypadek dwóch rejestracji naraz. `UserRepository.create` zamienia błąd duplikatu indeksu `email` na `EmailTakenError` (409); duplikat innego indeksu przepuszcza dalej.
+- `PATCH /api/users/{id}` zmienia tylko przesłane pola. Nowe hasło jest od razu hashowane i zwiększa `token_version`, więc wszystkie wcześniej wydane tokeny tego konta przestają działać. Dezaktywacja (`is_active: false`) odcina dostęp natychmiast. Zmiana nazwy czy roli nie wylogowuje.
 - Administrator nie może zablokować własnego konta ani odebrać sobie roli `admin` (409), żeby system nie został bez administratora.
 - Kont nie da się usunąć. Zamiast tego się je dezaktywuje, a historia rozmów zostaje.
+
+### Rejestracja
+
+1. Ekran logowania pyta `GET /api/auth/options`. Gdy `registration_enabled` jest `true`, pokazuje link „Nie masz konta? Zarejestruj się”, w przeciwnym razie napis „Konto zakłada administrator.”.
+2. Strona `/register` ma pola: nazwa wyświetlana, e-mail, hasło i powtórzenie hasła. Przed wysłaniem sprawdza, czy nazwa nie jest pusta, czy hasło ma co najmniej 8 znaków i czy oba hasła są takie same.
+3. Frontend wysyła `POST /api/auth/register` (JSON). `RegisterRequest` odrzuca każde pole spoza listy, więc nie da się przez rejestrację przesłać np. `role: admin` (422).
+4. `AuthService.register`:
+   - przy `REGISTRATION_ENABLED=false` zgłasza `PermissionDeniedError` (403),
+   - zakłada konto z rolą `user` przez `UserService.create_user` (e-mail małymi literami, hasło argon2),
+   - wystawia token tą samą metodą co logowanie (`_issue_token`: zapis `last_login_at` i JWT).
+5. Frontend zapisuje token i pobiera `/api/auth/me` tą samą ścieżką co przy logowaniu (`AuthProvider.startSession`), więc po rejestracji użytkownik jest od razu zalogowany i trafia na czat.
+6. Przy wyłączonej rejestracji strona `/register` pokazuje kartę „Rejestracja jest wyłączona” z linkiem do logowania.
 
 ### Rozmowy
 
@@ -153,15 +171,15 @@ Kolekcje i indeksy zakłada Beanie przy starcie backendu. `documents` czeka na k
 
 | Katalog | Zawartość |
 |---|---|
-| `src/pages/` | widoki pod adresami: `ChatPage` (`/` nowa rozmowa, `/c/:conversationId` istniejąca), `LoginPage` (`/login`), `NotFoundPage` |
-| `src/components/ui/` | ogólne elementy: `Button`, `TextInput`, `StatusBadge`, `Icons` |
+| `src/pages/` | widoki pod adresami: `ChatPage` (`/` nowa rozmowa, `/c/:conversationId` istniejąca), `LoginPage` (`/login`), `RegisterPage` (`/register`), `NotFoundPage` |
+| `src/components/ui/` | ogólne elementy: `Button`, `TextInput`, `StatusBadge`, `FormError`, `Icons` |
 | `src/components/layout/` | `AppLayout` (układ, menu na telefon) i `Sidebar` (panel boczny jak w ChatGPT) |
-| `src/components/auth/` | `RequireAuth` (przekierowuje niezalogowanych na `/login`), `AccountPanel` (nazwa, e-mail, „Wyloguj”) |
+| `src/components/auth/` | `AuthCard` (wspólna karta ekranów logowania i rejestracji), `RequireAuth` (przekierowuje niezalogowanych na `/login`), `AccountPanel` (nazwa, e-mail, „Wyloguj”) |
 | `src/components/conversations/` | `ConversationList` i `ConversationListItem` (historia, zmiana nazwy, usuwanie) |
 | `src/components/chat/` | `ChatComposer` (pole wiadomości), `MessageList` i `MessageBubble` (wiadomości), `ModelSelect` (wybór modelu) |
 | `src/components/system/` | `BackendStatusBadge` (kropka stanu backendu i bazy) |
 | `src/context/` | `AuthProvider` (zalogowany użytkownik) i `ConversationsProvider` (lista rozmów wspólna dla panelu i czatu) |
-| `src/hooks/` | `useAuth`, `useConversations`, `useChat` (rozmowa i wysyłanie), `useModels`, `useBackendHealth` |
+| `src/hooks/` | `useAuth`, `useAuthOptions` (czy rejestracja jest włączona), `useConversations`, `useChat` (rozmowa i wysyłanie), `useModels`, `useBackendHealth` |
 | `src/api/` | `client.ts` (fetch z tokenem i obsługą błędów) i po jednym pliku na zasób: `authApi`, `conversationsApi`, `messagesApi`, `modelsApi`, `healthApi` |
 | `src/types/` | typy odpowiedzi API: `auth.ts`, `chat.ts`, `health.ts` |
 
@@ -183,7 +201,7 @@ Kolekcje i indeksy zakłada Beanie przy starcie backendu. `documents` czeka na k
 
 ### Testy
 
-45 testów backendu (`uv run pytest`). Testy z bazą działają na prawdziwym MongoDB w osobnej bazie `mitreai_test`, czyszczonej po każdym teście. Fixture'y `admin_headers`, `user_headers` i `other_user_headers` z `tests/conftest.py` dają gotowe nagłówki z tokenem.
+63 testy backendu (`uv run pytest`). Testy z bazą działają na prawdziwym MongoDB w osobnej bazie `mitreai_test`, czyszczonej po każdym teście. Fixture'y `admin_headers`, `user_headers` i `other_user_headers` z `tests/conftest.py` dają gotowe nagłówki z tokenem.
 
 Testy nie korzystają z modelu podpiętego w aplikacji. `tests/conftest.py` podmienia `get_llm_provider` na `FakeLLMProvider` z `tests/fakes.py`, który odpowiada „Testowa odpowiedź modelu <nazwa>” i zapisuje, z jaką historią go wywołano (fixture `llm_provider`). Dzięki temu po podpięciu prawdziwego modelu testy nadal będą szybkie, darmowe i powtarzalne. Sam `MockProvider` ma osobny test w `test_llm.py`.
 
@@ -191,9 +209,11 @@ Testy nie korzystają z modelu podpiętego w aplikacji. `tests/conftest.py` podm
 |---|---|
 | `test_health.py` | health z podmienionym repozytorium, bez bazy (200, 503, Swagger pod `/api`) |
 | `test_llm.py` | odpowiedź `MockProvider` z nazwą modelu |
-| `test_security.py` | hashowanie haseł i tokeny (ważny, wygasły, podpisany innym kluczem, uszkodzony) |
-| `test_auth.py` | admin przy starcie bez duplikatów, logowanie niezależne od wielkości liter, te same błędy dla złego e-maila i hasła, `/me`, dezaktywacja konta |
-| `test_users.py` | zakładanie kont, duplikat, za krótkie hasło, 403 dla zwykłego użytkownika, dezaktywacja, reset hasła, admin nie może zablokować siebie, 404 |
+| `test_security.py` | hashowanie haseł i tokeny (wersja w tokenie, stary token bez wersji, wygasły, podpisany innym kluczem, uszkodzony) |
+| `test_auth.py` | admin przy starcie bez duplikatów, start przy `ADMIN_EMAIL` zajętym przez zwykłe konto, nowy admin gdy dotychczasowy jest nieaktywny, logowanie niezależne od wielkości liter, za długie hasło, te same błędy dla złego e-maila i hasła, `/me`, dezaktywacja konta |
+| `test_user_repository.py` | duplikat e-maila jako `EmailTakenError`, duplikat innego indeksu przepuszczony dalej |
+| `test_registration.py` | rejestracja z od razu zalogowaniem i rolą `user`, późniejsze logowanie, duplikat e-maila (także inną wielkością liter i przy dwóch rejestracjach naraz), odrzucenie pola `role`, walidacja danych, `/api/auth/options`, wyłączona rejestracja (403) |
+| `test_users.py` | zakładanie kont, duplikat, za krótkie hasło, 403 dla zwykłego użytkownika, dezaktywacja, reset hasła i wylogowanie starych sesji, zmiana nazwy bez wylogowania, admin nie może zablokować siebie, 404 |
 | `test_conversations.py` | model domyślny, nieznany model, lista tylko własnych rozmów, 404 dla cudzej rozmowy, zmiana tytułu i modelu, archiwum, usuwanie z wiadomościami |
 | `test_messages.py` | odpowiedź modelu, przekazanie modelowi całej historii rozmowy, tytuł z promptu i jego skracanie, wybór modelu, nieznany model, pusty prompt, kolejność wiadomości, przesuwanie rozmowy na górę listy, cudza rozmowa, lista modeli |
 
@@ -201,7 +221,8 @@ Testy nie korzystają z modelu podpiętego w aplikacji. `tests/conftest.py` podm
 
 - Token jest w `localStorage`. Skrypt wstrzyknięty na stronę (XSS) mógłby go odczytać. Bezpieczniejszy wariant to ciasteczko `httpOnly`.
 - Wylogowanie tylko usuwa token z przeglądarki. Sam token działa do końca ważności (domyślnie 60 minut). Nie ma refresh tokenów.
-- Brak limitu prób logowania.
+- Brak limitu prób logowania i rejestracji.
+- Rejestracja nie potwierdza adresu e-mail, a odpowiedź 409 zdradza, że dany e-mail ma już konto. Lokalnie to bez znaczenia; przed wystawieniem aplikacji do sieci warto ustawić `REGISTRATION_ENABLED=false` albo dodać weryfikację e-maila.
 - Odpowiedzi są wyświetlane jako zwykły tekst, bez formatowania Markdown. Warto to dodać razem z prawdziwym modelem.
 - Archiwum rozmów działa w API, ale nie ma go jeszcze w interfejsie.
 - Usuwanie rozmowy potwierdza zwykłe okno przeglądarki (`confirm`), a błędy zmiany nazwy i usuwania pokazuje `alert`.
@@ -212,6 +233,24 @@ Testy nie korzystają z modelu podpiętego w aplikacji. `tests/conftest.py` podm
 - Backend działa na Pythonie 3.13. Instalacja 3.12 przez uv nie działała na komputerze deweloperskim.
 
 ## Dziennik zmian
+
+### 2026-12-03: poprawki po code review
+
+- Start backendu nie pada, gdy `ADMIN_EMAIL` ma już zwykłe konto; przy starcie liczy się tylko aktywny administrator.
+- Hashowanie i sprawdzanie haseł (argon2) w puli wątków, więc nie blokuje innych żądań; zajęty e-mail jest odrzucany przed liczeniem hasha.
+- Zmiana hasła zwiększa `token_version` konta i unieważnia wcześniej wydane tokeny.
+- Logowanie odrzuca hasła dłuższe niż 128 znaków; limity długości hasła w jednym miejscu (`core/security.py`).
+- `EmailTakenError` tylko dla duplikatu e-maila; mapowanie błędów na kody HTTP uwzględnia podklasy.
+- Frontend: gdy konto powstanie, ale nie uda się od razu zalogować, strona rejestracji pokazuje „Konto zostało założone” z linkiem do logowania.
+- 8 nowych testów (razem 63). Sprawdzone na działającej aplikacji: unieważnienie tokenu po resecie hasła, odrzucenie za długiego hasła, komunikat po symulowanym błędzie sieci.
+
+### 2026-12-03: rejestracja
+
+- Backend: `POST /api/auth/register` (konto `user` i od razu token), `GET /api/auth/options`, wyłącznik `REGISTRATION_ENABLED` w `.env`.
+- Unikalność e-maila pilnowana przez indeks w bazie; duplikat, także przy równoczesnych rejestracjach, daje 409.
+- Logowanie i rejestracja wystawiają token jedną metodą (`AuthService._issue_token`).
+- Frontend: strona `/register`, link z ekranu logowania, wspólny komponent `AuthCard`, komponent `FormError`, `register()` w `AuthProvider`.
+- 10 nowych testów (razem 55). Sprawdzone w przeglądarce: link na ekranie logowania, różne hasła, rejestracja z polskimi znakami i przejście na czat, tryb z wyłączoną rejestracją.
 
 ### 2026-11-19: porządki w backendzie
 

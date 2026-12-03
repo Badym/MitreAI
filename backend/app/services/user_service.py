@@ -1,6 +1,6 @@
 import logging
 
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import ConflictError, EmailTakenError, NotFoundError
 from app.core.security import hash_password
 from app.models.user import User, UserRole, normalize_email
 from app.repositories.user_repository import UserRepository
@@ -22,11 +22,11 @@ class UserService:
     ) -> User:
         email = normalize_email(email)
         if await self._users.get_by_email(email) is not None:
-            raise ConflictError("Użytkownik o tym adresie e-mail już istnieje")
+            raise EmailTakenError()
 
         user = User(
             email=email,
-            password_hash=hash_password(password),
+            password_hash=await hash_password(password),
             display_name=display_name,
             role=role,
         )
@@ -55,18 +55,31 @@ class UserService:
         if changes.is_active is not None:
             user.is_active = changes.is_active
         if changes.password is not None:
-            user.password_hash = hash_password(changes.password)
+            user.password_hash = await hash_password(changes.password)
+            user.token_version += 1
 
         return await self._users.save(user)
 
     async def ensure_admin_exists(self, email: str | None, password: str | None) -> None:
-        if await self._users.exists_with_role(UserRole.ADMIN):
+        if await self._users.exists_active_admin():
             return
         if not email or not password:
-            logger.warning("Brak konta administratora. Ustaw ADMIN_EMAIL i ADMIN_PASSWORD w .env")
+            logger.warning(
+                "Brak aktywnego administratora. Ustaw ADMIN_EMAIL i ADMIN_PASSWORD w .env"
+            )
             return
 
-        await self.create_user(email, password, display_name="Administrator", role=UserRole.ADMIN)
+        try:
+            await self.create_user(
+                email, password, display_name="Administrator", role=UserRole.ADMIN
+            )
+        except EmailTakenError:
+            logger.warning(
+                "Brak aktywnego administratora, a adres %s z ADMIN_EMAIL ma już konto. "
+                "Nadaj temu kontu rolę admin w bazie albo ustaw inny ADMIN_EMAIL.",
+                normalize_email(email),
+            )
+            return
         logger.info("Utworzono konto administratora %s", normalize_email(email))
 
     @staticmethod

@@ -26,6 +26,43 @@ async def test_admin_is_not_duplicated_on_restart(app: FastAPI) -> None:
     assert await User.find(User.role == UserRole.ADMIN).count() == 1
 
 
+async def test_startup_does_not_crash_when_admin_email_belongs_to_regular_user(
+    app: FastAPI, caplog: pytest.LogCaptureFixture
+) -> None:
+    await User.find(User.role == UserRole.ADMIN).delete()
+    await UserService(UserRepository()).create_user(ADMIN_EMAIL, "haslo-zwyklego", "Zwykly")
+
+    await create_initial_admin(get_settings())
+
+    user = await User.find_one(User.email == ADMIN_EMAIL)
+    assert user is not None
+    assert user.role == UserRole.USER
+    assert await User.find(User.role == UserRole.ADMIN).count() == 0
+    assert "ma już konto" in caplog.text
+
+
+async def test_startup_creates_admin_when_existing_admin_is_inactive(app: FastAPI) -> None:
+    old_admin = await User.find_one(User.role == UserRole.ADMIN)
+    assert old_admin is not None
+    old_admin.is_active = False
+    await old_admin.save()
+    settings = get_settings().model_copy(update={"admin_email": "zapasowy@example.com"})
+
+    await create_initial_admin(settings)
+
+    new_admin = await User.find_one(User.email == "zapasowy@example.com")
+    assert new_admin is not None
+    assert new_admin.role == UserRole.ADMIN
+    assert new_admin.is_active
+
+
+async def test_login_rejects_too_long_password(client: AsyncClient) -> None:
+    response = await login(client, ADMIN_EMAIL, "a" * 129)
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Nieprawidłowy e-mail lub hasło"}
+
+
 async def test_login_ignores_email_letter_case(client: AsyncClient) -> None:
     response = await login(client, "ADMIN@Example.com", ADMIN_PASSWORD)
 

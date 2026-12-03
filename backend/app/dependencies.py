@@ -67,12 +67,17 @@ def get_health_service(repository: HealthRepositoryDep) -> HealthService:
     return HealthService(repository)
 
 
-def get_auth_service(users: UserRepositoryDep, settings: SettingsDep) -> AuthService:
-    return AuthService(users, settings)
-
-
 def get_user_service(users: UserRepositoryDep) -> UserService:
     return UserService(users)
+
+
+UserServiceDep = Annotated[UserService, Depends(get_user_service)]
+
+
+def get_auth_service(
+    users: UserRepositoryDep, user_service: UserServiceDep, settings: SettingsDep
+) -> AuthService:
+    return AuthService(users, user_service, settings)
 
 
 def get_model_service(settings: SettingsDep) -> ModelService:
@@ -104,7 +109,6 @@ def get_message_service(
 
 HealthServiceDep = Annotated[HealthService, Depends(get_health_service)]
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
-UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 MessageServiceDep = Annotated[MessageService, Depends(get_message_service)]
 
 # Zalogowany użytkownik

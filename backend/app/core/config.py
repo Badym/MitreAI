@@ -22,6 +22,7 @@ class Settings(BaseSettings):
 
     admin_email: EmailStr | None = None
     admin_password: SecretStr | None = None
+    registration_enabled: bool = True
 
     available_models: list[str] = Field(default=["mock-small", "mock-large"], min_length=1)
 
