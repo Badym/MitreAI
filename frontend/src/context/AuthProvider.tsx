@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { fetchCurrentUser, requestToken } from '../api/authApi'
+import { fetchCurrentUser, registerAccount, requestToken } from '../api/authApi'
 import { UNAUTHORIZED_EVENT } from '../api/client'
 import { clearToken, readToken, saveToken } from '../api/tokenStorage'
 import type { CurrentUser } from '../types/auth'
-import { AuthContext } from './AuthContext'
+import { AuthContext, SessionStartError } from './AuthContext'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null)
@@ -31,9 +31,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => controller.abort()
   }, [])
 
-  const login = useCallback(async (email: string, password: string) => {
-    const { access_token } = await requestToken(email, password)
-    saveToken(access_token)
+  const startSession = useCallback(async (token: string) => {
+    saveToken(token)
     try {
       setUser(await fetchCurrentUser())
     } catch (error) {
@@ -41,6 +40,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw error
     }
   }, [])
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const { access_token } = await requestToken(email, password)
+      await startSession(access_token)
+    },
+    [startSession],
+  )
+
+  const register = useCallback(
+    async (email: string, password: string, displayName: string) => {
+      const { access_token } = await registerAccount(email, password, displayName)
+      try {
+        await startSession(access_token)
+      } catch {
+        throw new SessionStartError()
+      }
+    },
+    [startSession],
+  )
 
   const logout = useCallback(() => {
     clearToken()
@@ -53,8 +72,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [logout])
 
   const value = useMemo(
-    () => ({ user, isLoading, login, logout }),
-    [user, isLoading, login, logout],
+    () => ({ user, isLoading, login, register, logout }),
+    [user, isLoading, login, register, logout],
   )
 
   return <AuthContext value={value}>{children}</AuthContext>

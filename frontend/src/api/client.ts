@@ -56,6 +56,9 @@ async function readErrorMessage(response: Response): Promise<string> {
   if (hasDetailMessage(data)) {
     return data.detail
   }
+  if (response.status === 422) {
+    return 'Sprawdź poprawność wpisanych danych'
+  }
   return `Serwer zwrócił błąd ${response.status}`
 }
 

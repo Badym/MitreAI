@@ -1,13 +1,16 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate } from 'react-router'
+import { Link, Navigate } from 'react-router'
 import { errorMessage } from '../api/client'
+import { AuthCard } from '../components/auth/AuthCard'
 import { Button } from '../components/ui/Button'
+import { FormError } from '../components/ui/FormError'
 import { TextInput } from '../components/ui/TextInput'
 import { useAuth } from '../hooks/useAuth'
-import styles from './LoginPage.module.css'
+import { useAuthOptions } from '../hooks/useAuthOptions'
 
 export function LoginPage() {
   const { user, login } = useAuth()
+  const { registrationEnabled } = useAuthOptions()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -30,38 +33,38 @@ export function LoginPage() {
     }
   }
 
+  const footer = registrationEnabled ? (
+    <>
+      Nie masz konta? <Link to="/register">Zarejestruj się</Link>
+    </>
+  ) : registrationEnabled === false ? (
+    'Konto zakłada administrator.'
+  ) : null
+
   return (
-    <section className={styles.page}>
-      <form className={styles.card} onSubmit={handleSubmit}>
-        <h1 className={styles.title}>Zaloguj się do MitreAI</h1>
-        <TextInput
-          label="E-mail"
-          type="email"
-          name="email"
-          autoComplete="email"
-          value={email}
-          onChange={(event) => setEmail(event.target.value)}
-          required
-        />
-        <TextInput
-          label="Hasło"
-          type="password"
-          name="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          required
-        />
-        {error && (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        )}
-        <Button type="submit" fullWidth disabled={isSubmitting}>
-          {isSubmitting ? 'Logowanie…' : 'Zaloguj się'}
-        </Button>
-        <p className={styles.hint}>Konto zakłada administrator.</p>
-      </form>
-    </section>
+    <AuthCard title="Zaloguj się do MitreAI" onSubmit={handleSubmit} footer={footer}>
+      <TextInput
+        label="E-mail"
+        type="email"
+        name="email"
+        autoComplete="email"
+        value={email}
+        onChange={(event) => setEmail(event.target.value)}
+        required
+      />
+      <TextInput
+        label="Hasło"
+        type="password"
+        name="password"
+        autoComplete="current-password"
+        value={password}
+        onChange={(event) => setPassword(event.target.value)}
+        required
+      />
+      <FormError message={error} />
+      <Button type="submit" fullWidth disabled={isSubmitting}>
+        {isSubmitting ? 'Logowanie…' : 'Zaloguj się'}
+      </Button>
+    </AuthCard>
   )
 }

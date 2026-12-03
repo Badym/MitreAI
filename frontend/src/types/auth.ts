@@ -14,3 +14,7 @@ export interface TokenResponse {
   access_token: string
   token_type: 'bearer'
 }
+
+export interface AuthOptions {
+  registration_enabled: boolean
+}
