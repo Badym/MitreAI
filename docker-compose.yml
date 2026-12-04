@@ -15,15 +15,44 @@ services:
       retries: 5
       start_period: 20s
 
+  # Serwis RAG: wiedza ATT&CK for ICS, wyszukiwanie (bge-m3) i warstwa LLM (Gemini). Opis: rag/README.md
+  rag:
+    build: ./rag
+    restart: unless-stopped
+    env_file:
+      - path: ./rag/.env  # klucz Gemini; bez pliku działa samo wyszukiwanie
+        required: false
+    volumes:
+      - rag-models:/models  # model bge-m3 z Hugging Face (ok. 2.2 GB), pobierany przy pierwszym starcie
+      - rag-index:/app/data/index  # wektory dokumentów, liczone przy pierwszym starcie
+    ports:
+      - "127.0.0.1:${RAG_PORT:-8001}:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      # Pierwszy start: pobranie modelu i liczenie indeksu na CPU trwa kilka minut.
+      start_period: 15m
+
   backend:
     build: ./backend
     restart: unless-stopped
     env_file: .env
     environment:
       MONGO_URL: mongodb://mongo:27017
+      RAG_URL: http://rag:8000
     depends_on:
       mongo:
         condition: service_healthy
+      # Backend nie czeka na gotowość RAG: zanim RAG wystartuje, czat odpowie, że analiza jest
+      # chwilowo niedostępna, a logowanie i historia rozmów działają od razu.
+      rag:
+        condition: service_started
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     healthcheck:
@@ -48,3 +77,5 @@ services:
 
 volumes:
   mongo-data:
+  rag-models:
+  rag-index:
