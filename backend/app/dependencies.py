@@ -8,6 +8,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthenticationError, PermissionDeniedError
 from app.llm.mock_provider import MockProvider
 from app.llm.provider import LLMProvider
+from app.llm.rag_provider import RagProvider
 from app.models.user import User, UserRole
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.health_repository import HealthRepository
@@ -50,7 +51,9 @@ def get_message_repository() -> MessageRepository:
     return MessageRepository()
 
 
-def get_llm_provider() -> LLMProvider:
+def get_llm_provider(settings: SettingsDep) -> LLMProvider:
+    if settings.rag_url:
+        return RagProvider(settings.rag_url, settings.rag_timeout_s)
     return MockProvider()
 
 
