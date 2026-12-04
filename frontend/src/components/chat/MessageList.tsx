@@ -20,7 +20,11 @@ export function MessageList({ messages, isTyping }: MessageListProps) {
       <ol className={styles.list} aria-live="polite">
         {messages.map((message) => (
           <li key={message.id}>
-            <MessageBubble role={message.role} content={message.content} />
+            <MessageBubble
+              role={message.role}
+              content={message.content}
+              analysis={message.analysis}
+            />
           </li>
         ))}
         {isTyping && (

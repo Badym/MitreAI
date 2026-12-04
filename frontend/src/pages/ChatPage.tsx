@@ -49,7 +49,7 @@ export function ChatPage() {
       )}
       <ChatComposer onSend={handleSend} disabled={chat.isSending || chat.isLoading} />
       <p className={styles.hint}>
-        Enter wysyła, Shift+Enter dodaje nową linię. Na razie odpowiada atrapa modelu.
+        Enter wysyła, Shift+Enter dodaje nową linię. Każda wiadomość jest analizowana osobno.
       </p>
     </div>
   )
