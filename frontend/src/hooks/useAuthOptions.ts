@@ -1,20 +1,28 @@
 import { useEffect, useState } from 'react'
 import { fetchAuthOptions } from '../api/authApi'
 
+// 'unknown': nie udało się pobrać ustawień. Wtedy pokazujemy rejestrację,
+// a backend i tak odrzuci ją (403), jeśli jest wyłączona.
+export type RegistrationStatus = 'loading' | 'enabled' | 'disabled' | 'unknown'
+
 interface AuthOptionsState {
-  registrationEnabled: boolean | null
+  registration: RegistrationStatus
 }
 
 export function useAuthOptions(): AuthOptionsState {
-  const [registrationEnabled, setRegistrationEnabled] = useState<boolean | null>(null)
+  const [registration, setRegistration] = useState<RegistrationStatus>('loading')
 
   useEffect(() => {
     const controller = new AbortController()
     fetchAuthOptions(controller.signal)
-      .then((options) => setRegistrationEnabled(options.registration_enabled))
-      .catch(() => undefined)
+      .then((options) => setRegistration(options.registration_enabled ? 'enabled' : 'disabled'))
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setRegistration('unknown')
+        }
+      })
     return () => controller.abort()
   }, [])
 
-  return { registrationEnabled }
+  return { registration }
 }

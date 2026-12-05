@@ -10,7 +10,7 @@ import { useAuthOptions } from '../hooks/useAuthOptions'
 
 export function LoginPage() {
   const { user, login } = useAuth()
-  const { registrationEnabled } = useAuthOptions()
+  const { registration } = useAuthOptions()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -33,13 +33,15 @@ export function LoginPage() {
     }
   }
 
-  const footer = registrationEnabled ? (
-    <>
-      Nie masz konta? <Link to="/register">Zarejestruj się</Link>
-    </>
-  ) : registrationEnabled === false ? (
-    'Konto zakłada administrator.'
-  ) : null
+  // Do odpowiedzi backendu stopka jest pusta: link nie mruga przy wyłączonej rejestracji.
+  const footer =
+    registration === 'loading' ? null : registration === 'disabled' ? (
+      'Konto zakłada administrator.'
+    ) : (
+      <>
+        Nie masz konta? <Link to="/register">Zarejestruj się</Link>
+      </>
+    )
 
   return (
     <AuthCard title="Zaloguj się do MitreAI" onSubmit={handleSubmit} footer={footer}>

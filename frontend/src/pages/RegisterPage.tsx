@@ -13,7 +13,7 @@ const MIN_PASSWORD_LENGTH = 8
 
 export function RegisterPage() {
   const { user, register } = useAuth()
-  const { registrationEnabled } = useAuthOptions()
+  const { registration } = useAuthOptions()
   const [displayName, setDisplayName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -36,7 +36,7 @@ export function RegisterPage() {
     )
   }
 
-  if (registrationEnabled === false) {
+  if (registration === 'disabled') {
     return (
       <AuthCard
         title="Rejestracja jest wyłączona"
@@ -46,11 +46,17 @@ export function RegisterPage() {
     )
   }
 
+  // Do odpowiedzi backendu sam nagłówek: formularz nie mruga przy wyłączonej rejestracji.
+  if (registration === 'loading') {
+    return <AuthCard title="Załóż konto w MitreAI" />
+  }
+
   function validate(): string | null {
     if (!displayName.trim()) {
       return 'Podaj nazwę wyświetlaną'
     }
-    if (password.length < MIN_PASSWORD_LENGTH) {
+    // Znaki liczone jak w backendzie: emoji to jeden znak, a password.length liczy je podwójnie.
+    if (Array.from(password).length < MIN_PASSWORD_LENGTH) {
       return `Hasło musi mieć co najmniej ${MIN_PASSWORD_LENGTH} znaków`
     }
     if (password !== passwordRepeat) {
