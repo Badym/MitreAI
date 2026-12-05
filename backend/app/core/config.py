@@ -26,6 +26,10 @@ class Settings(BaseSettings):
 
     available_models: list[str] = Field(default=["mock-small", "mock-large"], min_length=1)
 
+    # Serwis RAG (katalog rag/). Ustawiony: odpowiada RagProvider; pusty: atrapa MockProvider.
+    rag_url: str | None = None
+    rag_timeout_s: float = 120.0
+
 
 @lru_cache
 def get_settings() -> Settings:

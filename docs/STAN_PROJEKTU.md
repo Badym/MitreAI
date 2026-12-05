@@ -20,7 +20,11 @@ Ten plik opisuje, co już działa, jak to działa i co zostało do zrobienia. Je
 | 8. Frontend czatu: lista rozmów, czat, wybór modelu, menu na telefon | zrobione |
 | 9. Frontend: panel administratora (zakładanie i edycja kont) | niepotrzebny na razie: konta zakłada się przez rejestrację, admin ma Swaggera |
 | 10. Rejestracja: API z wyłącznikiem w `.env`, strona `/register` | zrobione |
-| Później: prawdziwe modele LLM i RAG nad MITRE ATT&CK | do ustalenia |
+| RAG 1. Serwis `rag/`: dane ATT&CK for ICS 20.1, baza wiedzy, API do przeglądania ([rag/README.md](../rag/README.md)) | zrobione |
+| RAG 2. Wyszukiwanie po opisie: bge-m3, `POST /api/search` w serwisie `rag/` | zrobione |
+| RAG 4. Warstwa LLM: Gemini wybiera i uzasadnia techniki, `POST /api/analyze` w serwisie `rag/` | zrobione |
+| RAG 5. Wzbogacenie opisu: Gemini -> wyszukiwanie -> Gemini, ocena na prawdziwych incydentach | zrobione |
+| RAG 3. Podpięcie do czatu: kontener `rag` w docker-compose, provider w backendzie, karty technik we frontendzie | zrobione |
 
 ## Dostępne endpointy
 
@@ -153,8 +157,13 @@ Prompt jest przesyłany jako formularz, a nie JSON, bo w kroku 7 dojdą do niego
 
 - Lista modeli pochodzi z `AVAILABLE_MODELS` w `.env` (lista JSON). Pierwszy jest domyślny. Obsługuje ją `ModelService`: buduje listę z oznaczeniem modelu domyślnego (kontroler `/api/models` tylko ją zwraca) i sprawdza, czy wybrany model jest na liście.
 - `app/llm/provider.py` definiuje interfejs `LLMProvider` z jedną metodą `generate(model, history)`, która zwraca `ModelReply` (treść, tokeny, `analysis`).
-- Teraz działa `MockProvider` (`app/llm/mock_provider.py`), który zawsze odpowiada „Odpowiedź z modelu <nazwa>”.
-- Prawdziwy model będzie kolejną klasą z tą samą metodą `generate`. Wystarczy podmienić ją w `get_llm_provider` w `dependencies.py`, bez zmian w serwisach i endpointach.
+- Gdy ustawiony jest `RAG_URL` (w docker-compose ustawia się sam), odpowiada `RagProvider` (`app/llm/rag_provider.py`):
+  - wysyła ostatnią wiadomość użytkownika do serwisu `rag` (`POST /api/analyze`, `input_type: auto`),
+  - model `attack-search` oznacza samo wyszukiwanie (`use_llm: false`, opis nie trafia do Google), każdy inny: wyszukiwanie + Gemini,
+  - cały wynik zapisuje w `analysis` wiadomości (z niego frontend rysuje karty technik), a w `content` krótki tekst: ocena modelu i lista technik z uzasadnieniami,
+  - gdy serwis `rag` nie odpowiada (np. jeszcze się uruchamia), zwraca odpowiedź „Serwis analizy … chwilowo niedostępny”, więc wiadomość nie zostaje bez odpowiedzi.
+- Bez `RAG_URL` (np. backend uruchomiony bez Dockera) odpowiada atrapa `MockProvider` („Odpowiedź z modelu <nazwa>”).
+- Frontend: `MessageBubble` sprawdza, czy `analysis` ma kształt wyniku RAG (`types/analysis.ts`), i wtedy zamiast tekstu pokazuje `AnalysisView`: ocenę modelu, rozpoznane typy urządzeń i karty technik (ID i nazwa z linkiem do MITRE, taktyki, uzasadnienie, mitygacje).
 
 ### Baza danych
 
@@ -228,11 +237,20 @@ Testy nie korzystają z modelu podpiętego w aplikacji. `tests/conftest.py` podm
 - Usuwanie rozmowy potwierdza zwykłe okno przeglądarki (`confirm`), a błędy zmiany nazwy i usuwania pokazuje `alert`.
 - Frontend nie ma testów automatycznych; jest sprawdzany ręcznie w przeglądarce.
 - Listy rozmów, wiadomości i kont nie mają stronicowania.
-- Jeśli wywołanie modelu się nie powiedzie, wiadomość użytkownika zostaje zapisana bez odpowiedzi. Przy atrapie to się nie zdarza; trzeba to obsłużyć przy prawdziwym modelu.
+- Czat analizuje każdą wiadomość osobno (do serwisu RAG trafia tylko ostatnia wiadomość użytkownika), więc dopytania w stylu „a co z drugim sterownikiem?” nie znają kontekstu rozmowy.
+- Czat nie pyta, czy opis dotyczy urządzenia, zagrożenia czy incydentu: serwis RAG szuka obiema drogami (`input_type: auto`), a Gemini sam ocenia rodzaj opisu.
 - `npm audit` zgłasza 5 podatności `high` w `picomatch`. To narzędzie używane tylko przy budowaniu, nie trafia do przeglądarki.
 - Backend działa na Pythonie 3.13. Instalacja 3.12 przez uv nie działała na komputerze deweloperskim.
 
 ## Dziennik zmian
+
+### 2026-12-04: wzbogacenie opisu (Gemini -> wyszukiwanie -> Gemini)
+
+- Przed wyszukiwaniem Gemini przeformułowuje opis: jedno zdanie, jak go rozumie, rodzaj opisu, typy urządzeń z listy MITRE (np. „Siemens S7-1500” -> PLC) i 1-3 zapytania po angielsku. Wyszukiwanie łączy wyniki z oryginału i tych zapytań (RRF), potem Gemini wybiera techniki jak dotąd.
+- Czat pokazuje „Jak zrozumiano opis”, a po rozwinięciu zapytania, którymi szukano.
+- Nowy zbiór oceny `rag/eval/real_incidents.jsonl`: 16 prawdziwych incydentów ICS (m.in. FrostyGoop 2024, Polska 2025, wodociągi w USA 2026, Ukraina 2015-2022, Triton, Stuxnet) opisanych językiem operatora, z technikami przypisanymi przez MITRE.
+- Wyniki: F1 na scenariuszach z badań 0.82 -> 0.91 (EN) i 0.85 -> 0.88 (PL); na prawdziwych incydentach 0.56 -> 0.63 (EN), PL bez zmian (0.63), a poprawne techniki częściej trafiają do kandydatów (PL 0.70 -> 0.83). Szczegóły w [rag/README.md](../rag/README.md#wzbogacenie-opisu-gemini---wyszukiwanie---gemini).
+- Koszt: dwa zapytania do Gemini na wiadomość; wyłączenie: `RAG_QUERY_EXPANSION=false`.
 
 ### 2026-12-03: poprawki po code review
 
@@ -251,6 +269,35 @@ Testy nie korzystają z modelu podpiętego w aplikacji. `tests/conftest.py` podm
 - Logowanie i rejestracja wystawiają token jedną metodą (`AuthService._issue_token`).
 - Frontend: strona `/register`, link z ekranu logowania, wspólny komponent `AuthCard`, komponent `FormError`, `register()` w `AuthProvider`.
 - 10 nowych testów (razem 55). Sprawdzone w przeglądarce: link na ekranie logowania, różne hasła, rejestracja z polskimi znakami i przejście na czat, tryb z wyłączoną rejestracją.
+
+### 2026-12-03: serwis RAG, etap 3 (podpięcie do czatu)
+
+- Kontener `rag` w `docker-compose.yml` (port `127.0.0.1:8001`, klucz Gemini z `rag/.env`, model bge-m3 i indeks w wolumenach `rag-models` i `rag-index`, więc pobierają się i liczą tylko przy pierwszym starcie).
+- Backend: `RagProvider` wysyła ostatnią wiadomość użytkownika do `POST /api/analyze` serwisu `rag` i zapisuje wynik w polu `analysis` wiadomości. Modele w czacie: `attack-gemini` (wyszukiwanie + Gemini) i `attack-search` (samo wyszukiwanie, bez LLM).
+- Serwis `rag`: typ opisu `auto` (szuka technik wprost i przez rozpoznane urządzenia) i flaga `use_llm`.
+- Frontend: `AnalysisView` rysuje odpowiedź jako karty technik (ID i nazwa z linkiem do MITRE, taktyki, uzasadnienie, mitygacje).
+
+### 2026-12-02: serwis RAG, etap 4 (Gemini)
+
+- `POST /api/analyze` w serwisie `rag/`: wyszukiwanie zwraca 20 kandydatów, Gemini wybiera 1-5 pasujących i uzasadnia je w języku użytkownika. Format odpowiedzi wymuszony schematem JSON z listą dozwolonych ID; serwis dodatkowo waliduje ID, a nazwy, taktyki, linki i mitygacje bierze z bazy ATT&CK.
+- Plan awaryjny: bez klucza albo gdy Gemini nie odpowie, odpowiedź zawiera 5 pierwszych wyników wyszukiwania i komunikat dla użytkownika.
+- Model `gemini-3.5-flash-lite` (darmowy próg), klucz w `rag/.env` (`RAG_GEMINI_API_KEY`), wzór w `rag/.env.example`.
+- Na 32 scenariuszach (PL i EN) F1 wzrosło z ok. 0.49 (top-3 z wyszukiwania) do 0.82 EN / 0.85 PL; szczegóły i zastrzeżenia w [rag/README.md](../rag/README.md#wyszukiwanie--llm-etap-4).
+- Sprawdzone: 47 testów (bez łączenia z internetem), ruff, `scripts/evaluate_llm.py` z prawdziwym Gemini, ręczne zapytania po polsku.
+
+### 2026-12-02: serwis RAG, etap 2 (wyszukiwanie)
+
+- `POST /api/search` w serwisie `rag/`: opis komponentu, zagrożenia albo incydentu (PL lub EN) -> techniki ATT&CK uszeregowane według podobieństwa. Komponent idzie przez 3 najpodobniejsze assety i techniki, które w nie celują.
+- Model `BAAI/bge-m3` (przypięta rewizja), PyTorch w wersji CPU, indeks wektorów liczony raz i zapisywany w `rag/data/index/`.
+- Jakość na 46 scenariuszach z badań zgodna z wynikami eksperymentów (nDCG@10 technik: 0.79 EN, 0.74 PL); znane ograniczenia opisane w [rag/README.md](../rag/README.md#znane-ograniczenia-sprawdzone-ręcznie).
+- Sprawdzone: 35 testów, ruff, ocena `scripts/evaluate.py`, ręczne zapytania po polsku do uruchomionego serwisu.
+
+### 2026-12-01: serwis RAG, etap 1 (dane ATT&CK)
+
+- Nowy katalog `rag/`: osobny serwis FastAPI (Python 3.13, uv), który backend będzie wołał przez HTTP zamiast atrapy modelu. Osobno, żeby model embeddingów (ok. 2 GB, PyTorch) nie trafił do obrazu backendu.
+- Pobieranie przypiętej wersji ATT&CK for ICS (20.1) ze sprawdzeniem SHA-256; parser STIX do bazy wiedzy w pamięci: taktyki, techniki i podtechniki, assety, mitygacje, detekcje, przykłady procedur, techniki wycofane z następcami.
+- Endpointy tylko do odczytu pod `/api/attack/...`, opis w [rag/README.md](../rag/README.md).
+- Sprawdzone: 27 testów (mały plik testowy i prawdziwy plik 20.1), ruff, ręczne wywołania uruchomionego serwisu.
 
 ### 2026-11-19: porządki w backendzie
 
