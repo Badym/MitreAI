@@ -13,7 +13,7 @@ from google import genai
 from google.genai import errors, types
 
 from app.core.config import get_settings
-from app.llm.base import Candidate, LLMError, LLMResult, QueryExpansion, Selection
+from app.llm.base import Candidate, HistoryTurn, LLMError, LLMResult, QueryExpansion, Selection
 from app.llm.prompt import (
     EXPAND_INSTRUCTION,
     MAX_ASSETS,
@@ -53,14 +53,19 @@ class GeminiClient:
     def model(self) -> str:
         return self._model
 
-    def expand(self, text: str, asset_names: list[str]) -> QueryExpansion:
+    def expand(
+        self,
+        text: str,
+        asset_names: list[str],
+        history: list[HistoryTurn] | None = None,
+    ) -> QueryExpansion:
         config = types.GenerateContentConfig(
             system_instruction=EXPAND_INSTRUCTION,
             response_mime_type="application/json",
             response_json_schema=expand_schema(asset_names),
             temperature=0,
         )
-        response = self._generate(build_expand_prompt(text, asset_names), config)
+        response = self._generate(build_expand_prompt(text, asset_names, history), config)
         try:
             data = json.loads(response.text or "")
             allowed = set(asset_names)
@@ -84,14 +89,20 @@ class GeminiClient:
             tokens_out=usage.candidates_token_count if usage else None,
         )
 
-    def select(self, text: str, input_type: str, candidates: list[Candidate]) -> LLMResult:
+    def select(
+        self,
+        text: str,
+        input_type: str,
+        candidates: list[Candidate],
+        history: list[HistoryTurn] | None = None,
+    ) -> LLMResult:
         config = types.GenerateContentConfig(
             system_instruction=SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
             response_json_schema=response_schema(candidates),
             temperature=0,  # ta sama odpowiedź na to samo pytanie, na ile model pozwala
         )
-        prompt = build_prompt(text, input_type, candidates)
+        prompt = build_prompt(text, input_type, candidates, history)
         response = self._generate(prompt, config)
         try:
             data = json.loads(response.text or "")

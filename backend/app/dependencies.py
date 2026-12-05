@@ -66,8 +66,8 @@ LLMProviderDep = Annotated[LLMProvider, Depends(get_llm_provider)]
 # Serwisy
 
 
-def get_health_service(repository: HealthRepositoryDep) -> HealthService:
-    return HealthService(repository)
+def get_health_service(repository: HealthRepositoryDep, settings: SettingsDep) -> HealthService:
+    return HealthService(repository, rag_url=settings.rag_url)
 
 
 def get_auth_service(users: UserRepositoryDep, settings: SettingsDep) -> AuthService:

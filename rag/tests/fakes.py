@@ -3,7 +3,7 @@ import re
 
 import numpy as np
 
-from app.llm.base import Candidate, LLMError, LLMResult, QueryExpansion, Selection
+from app.llm.base import Candidate, HistoryTurn, LLMError, LLMResult, QueryExpansion, Selection
 
 # Wzbogacenie, które niczego nie dodaje: wyszukiwanie jak bez kroku 1.
 NO_EXPANSION = QueryExpansion(interpretation="Opis.", input_type="threat", assets=[], queries=[])
@@ -25,9 +25,16 @@ class FakeLLM:
         self.fail_expand = fail_expand
         self.calls: list[tuple[str, str, list[Candidate]]] = []
         self.expand_calls: list[tuple[str, list[str]]] = []
+        self.history_calls: list[list[HistoryTurn] | None] = []
 
-    def expand(self, text: str, asset_names: list[str]) -> QueryExpansion:
+    def expand(
+        self,
+        text: str,
+        asset_names: list[str],
+        history: list[HistoryTurn] | None = None,
+    ) -> QueryExpansion:
         self.expand_calls.append((text, asset_names))
+        self.history_calls.append(history)
         if self.fail or self.fail_expand:
             raise LLMError("symulowana awaria")
         return self.expansion
@@ -36,8 +43,15 @@ class FakeLLM:
     def model(self) -> str:
         return "fake-llm"
 
-    def select(self, text: str, input_type: str, candidates: list[Candidate]) -> LLMResult:
+    def select(
+        self,
+        text: str,
+        input_type: str,
+        candidates: list[Candidate],
+        history: list[HistoryTurn] | None = None,
+    ) -> LLMResult:
         self.calls.append((text, input_type, candidates))
+        self.history_calls.append(history)
         if self.fail:
             raise LLMError("symulowana awaria")
         return LLMResult(

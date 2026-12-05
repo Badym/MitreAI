@@ -89,14 +89,16 @@ class CachedLLM:
                 file.write(json.dumps({"key": key, "result": stored}, ensure_ascii=False) + "\n")
         return self.cache[key]
 
-    def expand(self, text, asset_names) -> QueryExpansion:
+    def expand(self, text, asset_names, history=None) -> QueryExpansion:
         raw = ["expand", self.model, text, asset_names]
-        return QueryExpansion(**self._cached(raw, lambda: self.llm.expand(text, asset_names)))
+        return QueryExpansion(
+            **self._cached(raw, lambda: self.llm.expand(text, asset_names, history))
+        )
 
-    def select(self, text, input_type, candidates) -> LLMResult:
+    def select(self, text, input_type, candidates, history=None) -> LLMResult:
         # klucz jak przed dodaniem expand, żeby stare odpowiedzi z cache dalej działały
         raw = [self.model, text, input_type, [c.id for c in candidates]]
-        stored = self._cached(raw, lambda: self.llm.select(text, input_type, candidates))
+        stored = self._cached(raw, lambda: self.llm.select(text, input_type, candidates, history))
         return LLMResult(
             selections=[Selection(**s) for s in stored["selections"]],
             summary=stored["summary"],

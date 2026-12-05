@@ -57,6 +57,10 @@ async def test_sends_last_user_message_and_returns_analysis() -> None:
                 "text": "HMI pokazywało normę, a zawór się otworzył",
                 "input_type": "auto",
                 "use_llm": True,
+                "history": [
+                    {"role": "user", "content": "pierwszy opis"},
+                    {"role": "assistant", "content": "odpowiedź"},
+                ],
             },
         }
     ]
@@ -68,8 +72,25 @@ async def test_sends_last_user_message_and_returns_analysis() -> None:
 
 async def test_search_only_model_disables_llm() -> None:
     rag, requests = provider(lambda _: httpx.Response(200, json=ANALYSIS))
-    await rag.generate("attack-search", history((MessageRole.USER, "opis")))
+    await rag.generate(
+        "attack-search",
+        history((MessageRole.USER, "pierwszy"), (MessageRole.USER, "opis")),
+    )
     assert requests[0]["json"]["use_llm"] is False
+    assert "history" not in requests[0]["json"]
+
+
+async def test_unavailable_replies_are_filtered_from_history() -> None:
+    rag, requests = provider(lambda _: httpx.Response(200, json=ANALYSIS))
+    await rag.generate(
+        "attack-gemini",
+        history(
+            (MessageRole.USER, "opis 1"),
+            (MessageRole.ASSISTANT, UNAVAILABLE),
+            (MessageRole.USER, "opis 2"),
+        ),
+    )
+    assert requests[0]["json"]["history"] == [{"role": "user", "content": "opis 1"}]
 
 
 async def test_unavailable_service_gives_a_reply_instead_of_an_error() -> None:

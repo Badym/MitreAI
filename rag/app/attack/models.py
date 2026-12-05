@@ -61,6 +61,10 @@ class MitigationRef(Frozen):
     how: str  # jak ta mitygacja ogranicza konkretnie tę technikę
 
 
+class DetectionRef(Ref):
+    url: str = ""
+
+
 class SourceKind(StrEnum):
     GROUP = "group"
     SOFTWARE = "software"
@@ -98,8 +102,13 @@ class Technique(Frozen):
     subtechniques: list[Ref]
     assets: list[Ref]
     mitigations: list[MitigationRef]
-    detection_strategies: list[Ref]
+    detection_strategies: list[DetectionRef]
     procedures: list[ProcedureExample]
+
+    @property
+    def display_name(self) -> str:
+        """Nazwa techniki z nazwą rodzica dla podtechnik (część podtechnik dzieli tę samą nazwę)."""
+        return f"{self.parent.name}: {self.name}" if self.parent else self.name
 
 
 class RetiredStatus(StrEnum):

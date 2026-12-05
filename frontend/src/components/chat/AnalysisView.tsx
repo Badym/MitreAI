@@ -48,6 +48,7 @@ export function AnalysisView({ analysis }: AnalysisViewProps) {
       <p className={styles.footer}>
         MITRE ATT&amp;CK for ICS {analysis.attack_version}
         {llm.status === 'ok' && llm.model ? ` · wybór i uzasadnienia: ${llm.model}` : ' · wyniki wyszukiwania'}
+        {' · sugestie wymagają weryfikacji analityka'}
       </p>
     </div>
   )
@@ -68,8 +69,8 @@ function QueryNote({ query }: { query: QueryInfo }) {
         {query.interpretation}
       </summary>
       <ul>
-        {query.queries.map((text) => (
-          <li key={text}>{text}</li>
+        {query.queries.map((text, index) => (
+          <li key={`${index}-${text}`}>{text}</li>
         ))}
       </ul>
     </details>
@@ -77,6 +78,11 @@ function QueryNote({ query }: { query: QueryInfo }) {
 }
 
 function TechniqueCard({ technique }: { technique: AnalyzedTechnique }) {
+  const detections = technique.detections ?? []
+  const hasMitigationDetails = technique.mitigations.some(
+    (mitigation) => Boolean(mitigation.how) || (mitigation.standards?.length ?? 0) > 0,
+  )
+
   return (
     <article className={styles.card}>
       <header className={styles.cardHeader}>
@@ -92,12 +98,57 @@ function TechniqueCard({ technique }: { technique: AnalyzedTechnique }) {
 
       {technique.reason && <p className={styles.reason}>{technique.reason}</p>}
 
-      {technique.mitigations.length > 0 && (
-        <p className={styles.mitigations}>
-          <span className={styles.label}>Mitygacje:</span>{' '}
-          {technique.mitigations.map((mitigation) => mitigation.name).join(', ')}
+      {detections.length > 0 && (
+        <p className={styles.detections}>
+          <span className={styles.label}>Wykrywanie:</span>{' '}
+          {detections.map((detection, index) => (
+            <span key={detection.id}>
+              {index > 0 && ', '}
+              {detection.url ? (
+                <a href={detection.url} target="_blank" rel="noreferrer">
+                  {detection.name}
+                </a>
+              ) : (
+                detection.name
+              )}
+            </span>
+          ))}
         </p>
       )}
+
+      {technique.mitigations.length > 0 &&
+        (hasMitigationDetails ? (
+          <details className={styles.mitigationsDetails}>
+            <summary>
+              <span className={styles.label}>Mitygacje ({technique.mitigations.length}):</span>{' '}
+              {technique.mitigations.map((mitigation) => mitigation.name).join(', ')}
+            </summary>
+            <ul className={styles.mitigationList}>
+              {technique.mitigations.map((mitigation) => (
+                <li key={mitigation.id}>
+                  {mitigation.url ? (
+                    <a href={mitigation.url} target="_blank" rel="noreferrer">
+                      <span className={styles.id}>{mitigation.id}</span> {mitigation.name}
+                    </a>
+                  ) : (
+                    <span>
+                      <span className={styles.id}>{mitigation.id}</span> {mitigation.name}
+                    </span>
+                  )}
+                  {mitigation.how && <p className={styles.mitigationHow}>{mitigation.how}</p>}
+                  {mitigation.standards && mitigation.standards.length > 0 && (
+                    <p className={styles.standards}>Standardy: {mitigation.standards.join('; ')}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : (
+          <p className={styles.mitigations}>
+            <span className={styles.label}>Mitygacje:</span>{' '}
+            {technique.mitigations.map((mitigation) => mitigation.name).join(', ')}
+          </p>
+        ))}
     </article>
   )
 }

@@ -24,6 +24,7 @@ from app.attack.knowledge_base import KnowledgeBase
 from app.attack.models import (
     Asset,
     AttackInfo,
+    DetectionRef,
     Mitigation,
     MitigationRef,
     ProcedureExample,
@@ -244,8 +245,17 @@ class _Parser:
                 ),
                 key=lambda mitigation: mitigation.id,
             ),
-            detection_strategies=self._sorted_refs(
-                rel["source_ref"] for rel in links["detects"] if rel["target_ref"] == stix_id
+            detection_strategies=sorted(
+                {
+                    DetectionRef(
+                        id=attack_id(self.by_stix_id[rel["source_ref"]]) or "",
+                        name=self.by_stix_id[rel["source_ref"]]["name"],
+                        url=attack_url(self.by_stix_id[rel["source_ref"]]),
+                    )
+                    for rel in links["detects"]
+                    if rel["target_ref"] == stix_id
+                },
+                key=lambda detection: detection.id,
             ),
             procedures=sorted(procedures, key=lambda p: (p.kind, p.source.id)),
         )

@@ -53,7 +53,9 @@ class SearchService:
 
     def search(self, request: SearchRequest) -> SearchResponse:
         query = self._embedder.encode_query(request.text)
+        return self._search_with_vector(request, query)
 
+    def _search_with_vector(self, request: SearchRequest, query: np.ndarray) -> SearchResponse:
         if request.input_type in (InputType.COMPONENT, InputType.AUTO):
             asset_hits = self._find_assets(query)
             matched = {hit.id for hit in asset_hits}
@@ -86,28 +88,19 @@ class SearchService:
         request: SearchRequest,
         queries: list[str],
         asset_ids: list[str],
+        effective_input_type: InputType | None = None,
     ) -> SearchResponse:
-        base = self.search(request)
-        if not queries and not asset_ids:
-            return base
+        base_vector = self._embedder.encode_query(request.text)
+        resolved_type = effective_input_type or request.input_type
 
-        rankings = [[(hit.id, hit.score) for hit in base.techniques]]
-        vectors = [self._embedder.encode_query(request.text)]
-        for query in queries:
-            vector = self._embedder.encode_query(query)
-            vectors.append(vector)
-            rankings.append(self._techniques.search(vector, request.top_k))
-
+        targeted: set[str] = set()
         if asset_ids:
-            centroid = np.sum(vectors, axis=0)
-            centroid = centroid / (np.linalg.norm(centroid) or 1.0)
             targeted = {
                 technique.id
                 for asset_id in asset_ids
                 for technique in self._kb.techniques(asset_id=asset_id)
             }
-            rankings.append(self._techniques.search(centroid, request.top_k, only=targeted))
-            asset_scores = self._assets.scores(vectors[0])
+            asset_scores = self._assets.scores(base_vector)
             assets = [
                 AssetHit(
                     id=asset.id,
@@ -118,9 +111,28 @@ class SearchService:
                 for asset in (self._kb.asset(asset_id) for asset_id in asset_ids)
             ]
         else:
-            assets = base.assets
+            # Krok 1 świadomie zwrócił brak konkretnego urządzenia — nie nadpisujemy tego
+            # wymuszonymi wynikami z trybu auto.
+            assets = []
 
-        fused = self._fuse(rankings, request.top_k)
+        # Dla opisu urządzenia (component) zawężamy szukanie do technik celujących w assety.
+        restrict = targeted if (resolved_type == InputType.COMPONENT and targeted) else None
+
+        vectors = [base_vector]
+        rankings: list[list[tuple[str, float]]] = [
+            self._techniques.search(base_vector, request.top_k, only=restrict)
+        ]
+        for query in queries:
+            vector = self._embedder.encode_query(query)
+            vectors.append(vector)
+            rankings.append(self._techniques.search(vector, request.top_k, only=restrict))
+
+        if targeted and restrict is None:
+            centroid = np.sum(vectors, axis=0)
+            centroid = centroid / (np.linalg.norm(centroid) or 1.0)
+            rankings.append(self._techniques.search(centroid, request.top_k, only=targeted))
+
+        fused = self._fuse(rankings, request.top_k) if len(rankings) > 1 else rankings[0]
         matched = {asset.id for asset in assets}
         return SearchResponse(
             input_type=request.input_type,
@@ -167,7 +179,7 @@ class SearchService:
         technique = self._kb.technique(technique_id)
         return TechniqueHit(
             id=technique.id,
-            name=technique.name,
+            name=technique.display_name,
             url=technique.url,
             tactics=technique.tactics,
             score=round(score, 4),

@@ -14,7 +14,15 @@ Reszta serwisu zna tylko LLMClient. Gemini to jedna implementacja; lokalny model
 """
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
+
+
+@dataclass(frozen=True)
+class HistoryTurn:
+    """Poprzednia wiadomość z rozmowy przekazywana jako kontekst do dopytań."""
+
+    role: Literal["user", "assistant"]
+    content: str
 
 
 @dataclass(frozen=True)
@@ -63,6 +71,17 @@ class LLMClient(Protocol):
     @property
     def model(self) -> str: ...
 
-    def expand(self, text: str, asset_names: list[str]) -> QueryExpansion: ...
+    def expand(
+        self,
+        text: str,
+        asset_names: list[str],
+        history: list[HistoryTurn] | None = None,
+    ) -> QueryExpansion: ...
 
-    def select(self, text: str, input_type: str, candidates: list[Candidate]) -> LLMResult: ...
+    def select(
+        self,
+        text: str,
+        input_type: str,
+        candidates: list[Candidate],
+        history: list[HistoryTurn] | None = None,
+    ) -> LLMResult: ...

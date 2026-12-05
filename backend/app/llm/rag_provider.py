@@ -23,6 +23,7 @@ from app.models.message import Message, MessageRole
 logger = logging.getLogger(__name__)
 
 SEARCH_ONLY_MODEL = "attack-search"
+MAX_HISTORY_MESSAGES = 6
 UNAVAILABLE = (
     "Serwis analizy MITRE ATT&CK jest chwilowo niedostępny (np. jeszcze się uruchamia). "
     "Spróbuj ponownie za chwilę."
@@ -38,8 +39,21 @@ class RagProvider:
         self._transport = transport  # w testach: httpx.MockTransport
 
     async def generate(self, model: str, history: list[Message]) -> ModelReply:
-        text = next((m.content for m in reversed(history) if m.role == MessageRole.USER), "")
-        payload = {"text": text, "input_type": "auto", "use_llm": model != SEARCH_ONLY_MODEL}
+        last_user_index = next(
+            (i for i in range(len(history) - 1, -1, -1) if history[i].role == MessageRole.USER),
+            None,
+        )
+        text = history[last_user_index].content if last_user_index is not None else ""
+        use_llm = model != SEARCH_ONLY_MODEL
+        payload: dict[str, Any] = {"text": text, "input_type": "auto", "use_llm": use_llm}
+        if use_llm and last_user_index:
+            prior = [
+                {"role": m.role.value, "content": m.content}
+                for m in history[:last_user_index]
+                if m.content.strip() and m.content != UNAVAILABLE
+            ][-MAX_HISTORY_MESSAGES:]
+            if prior:
+                payload["history"] = prior
         try:
             async with httpx.AsyncClient(
                 timeout=self._timeout, transport=self._transport

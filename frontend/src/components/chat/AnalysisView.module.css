@@ -82,13 +82,42 @@
 }
 
 .reason,
-.mitigations {
+.mitigations,
+.detections {
   margin: 0;
 }
 
-.mitigations {
+.mitigations,
+.detections,
+.mitigationsDetails {
   font-size: 0.8125rem;
   color: var(--color-text-muted);
+}
+
+.detections a,
+.mitigationList a {
+  color: var(--color-text);
+}
+
+.mitigationsDetails summary {
+  cursor: pointer;
+}
+
+.mitigationList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding-left: 1.25rem;
+}
+
+.mitigationHow,
+.standards {
+  margin: 2px 0 0;
+}
+
+.standards {
+  font-size: 0.75rem;
 }
 
 .label {

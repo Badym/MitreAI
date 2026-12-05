@@ -83,11 +83,17 @@ def test_llm_choice_is_validated_and_enriched_from_knowledge_base(kb: KnowledgeB
     program = response.techniques[1]
     assert program.name == "Program Download"  # z bazy, nie od modelu
     assert [m.id for m in program.mitigations] == ["M0800"]
+    assert program.mitigations[0].how == "Only engineers may download programs."
+    assert program.mitigations[0].standards == ["IEC 62443-3-3:2013 - SR 2.1"]
+    assert [d.id for d in program.detections] == ["DET0001"]
     # Model dostał wszystkich kandydatów z wyszukiwania, z opisami z bazy:
     _, input_type, candidates = llm.calls[0]
     assert input_type == "threat"
     assert {c.id for c in candidates} == {c.id for c in response.candidates}
     assert candidates[0].description
+    # Podtechniki mają nazwę rodzica, żeby rozróżnić duplikaty nazw (np. Command Message):
+    subtechnique = next(c for c in candidates if c.id == "T0843.001")
+    assert subtechnique.name == "Program Download: Online Edit"
 
 
 def test_llm_failure_falls_back_to_search_results(kb: KnowledgeBase) -> None:
@@ -291,3 +297,52 @@ def test_gemini_expand_rejects_unknown_input_type() -> None:
     client, _ = gemini_with([ok_response(payload)])
     with pytest.raises(LLMError):
         client.expand("opis", [PLC])
+
+
+def test_expansion_with_empty_assets_does_not_leak_auto_assets(kb: KnowledgeBase) -> None:
+    expansion = QueryExpansion(
+        interpretation="Atak bez konkretnego urządzenia.",
+        input_type="threat",
+        assets=[],
+        queries=["download program"],
+    )
+    llm = FakeLLM([Selection("T0843", "Pasuje.")], expansion=expansion)
+    services = build_services(kb, HashingEmbedder(), index_dir=None, llm=llm)
+    response = services.analyze.analyze(
+        AnalyzeRequest(text="HMI panel download program", input_type=InputType.AUTO)
+    )
+    assert response.assets == []
+
+
+def test_component_expansion_restricts_candidates_to_asset_targets(kb: KnowledgeBase) -> None:
+    expansion = QueryExpansion(
+        interpretation="Opis sterownika PLC.",
+        input_type="component",
+        assets=[PLC],
+        queries=["spoof reporting messages"],
+    )
+    llm = FakeLLM([Selection("T0843", "Dotyczy PLC.")], expansion=expansion)
+    services = build_services(kb, HashingEmbedder(), index_dir=None, llm=llm)
+    response = services.analyze.analyze(
+        AnalyzeRequest(text="Sterownik PLC", input_type=InputType.AUTO)
+    )
+    # W bazie testowej w PLC (A0003) celuje tylko T0843, więc T1692.002 nie może się przedostać:
+    assert [c.id for c in response.candidates] == ["T0843"]
+
+
+def test_history_is_forwarded_to_expand_and_select(kb: KnowledgeBase) -> None:
+    from app.analyze.schemas import HistoryMessage
+
+    llm = FakeLLM([Selection("T0843", "Kontekst.")], expansion=EXPANSION)
+    services = build_services(kb, HashingEmbedder(), index_dir=None, llm=llm)
+    response = services.analyze.analyze(
+        AnalyzeRequest(
+            text="A jak wgrać program?",
+            input_type=InputType.AUTO,
+            history=[HistoryMessage(role="user", content="Mam sterownik PLC Siemens S7-1500.")],
+        )
+    )
+    assert response.llm.status == LLMStatus.OK
+    assert len(llm.history_calls) == 2
+    assert llm.history_calls[0] is not None
+    assert llm.history_calls[0][0].content == "Mam sterownik PLC Siemens S7-1500."

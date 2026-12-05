@@ -36,9 +36,8 @@ class SearchDocument:
 
 def technique_text(technique: Technique, include_procedures: bool) -> str:
     # Podtechniki mają czasem tę samą nazwę ("Command Message" jest pod T1691 i T1692),
-    # więc dopisujemy nazwę techniki nadrzędnej.
-    name = f"{technique.parent.name}: {technique.name}" if technique.parent else technique.name
-    parts = [f"{name}. {technique.description}"]
+    # więc display_name dopisuje nazwę techniki nadrzędnej.
+    parts = [f"{technique.display_name}. {technique.description}"]
     parts.append("Tactics: " + ", ".join(tactic.name for tactic in technique.tactics) + ".")
     if technique.platforms:
         parts.append("Platforms: " + ", ".join(technique.platforms) + ".")

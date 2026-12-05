@@ -15,6 +15,8 @@ tylko krok 1, szukamy po samym opisie, jak bez wzbogacenia.
 import logging
 
 from app.analyze.schemas import (
+    AnalyzedDetection,
+    AnalyzedMitigation,
     AnalyzedTechnique,
     AnalyzeRequest,
     AnalyzeResponse,
@@ -23,8 +25,7 @@ from app.analyze.schemas import (
     QueryInfo,
 )
 from app.attack.knowledge_base import KnowledgeBase
-from app.attack.models import Ref
-from app.llm.base import Candidate, LLMClient, LLMError, QueryExpansion
+from app.llm.base import Candidate, HistoryTurn, LLMClient, LLMError, QueryExpansion
 from app.llm.prompt import MAX_SELECTED
 from app.search.schemas import InputType, SearchRequest, SearchResponse, TechniqueHit
 from app.search.service import SearchService
@@ -58,21 +59,30 @@ class AnalyzeService:
         search_request = SearchRequest(
             text=request.text, input_type=request.input_type, top_k=self._candidates
         )
+        history = self._history(request)
         expansion = None
         if self._llm is not None and request.use_llm and request.expand and self._expand:
             try:
-                expansion = self._llm.expand(request.text, list(self._asset_ids))
+                expansion = self._llm.expand(request.text, list(self._asset_ids), history)
             except LLMError as error:
                 logger.warning("Wzbogacenie opisu nie powiodło się, szukam po opisie: %s", error)
         if expansion is None:
             return self._search.search(search_request), None
         asset_ids = [self._asset_ids[name] for name in expansion.assets if name in self._asset_ids]
-        found = self._search.search_expanded(search_request, expansion.queries, asset_ids)
+        effective_input_type = (
+            InputType(expansion.input_type)
+            if request.input_type == InputType.AUTO
+            else request.input_type
+        )
+        found = self._search.search_expanded(
+            search_request, expansion.queries, asset_ids, effective_input_type
+        )
         return found, expansion
 
     def analyze(self, request: AnalyzeRequest) -> AnalyzeResponse:
         found, expansion = self.find_candidates(request)
         hits = found.techniques
+        history = self._history(request)
         # W czacie rodzaj opisu jest nieznany (auto); po kroku 1 znamy ocenę modelu.
         input_type = request.input_type.value
         if expansion is not None and request.input_type == InputType.AUTO:
@@ -97,7 +107,7 @@ class AnalyzeService:
         else:
             try:
                 result = self._llm.select(
-                    request.text, input_type, [self._candidate(h) for h in hits]
+                    request.text, input_type, [self._candidate(h) for h in hits], history
                 )
             except LLMError as error:
                 logger.warning("LLM niedostępny, zwracam same wyniki wyszukiwania: %s", error)
@@ -156,13 +166,25 @@ class AnalyzeService:
         technique = self._kb.technique(hit.id)
         return Candidate(
             id=technique.id,
-            name=technique.name,
+            name=technique.display_name,
             tactics=[tactic.name for tactic in technique.tactics],
             description=technique.description,
         )
 
     def _analyzed(self, hit: TechniqueHit, reason: str | None) -> AnalyzedTechnique:
         technique = self._kb.technique(hit.id)
+        mitigations = []
+        for mitigation_ref in technique.mitigations[:MAX_MITIGATIONS]:
+            details = self._kb.mitigation(mitigation_ref.id)
+            mitigations.append(
+                AnalyzedMitigation(
+                    id=mitigation_ref.id,
+                    name=mitigation_ref.name,
+                    url=details.url,
+                    how=mitigation_ref.how,
+                    standards=details.standards,
+                )
+            )
         return AnalyzedTechnique(
             id=hit.id,
             name=hit.name,
@@ -171,10 +193,18 @@ class AnalyzeService:
             score=hit.score,
             matched_assets=hit.matched_assets,
             reason=reason,
-            mitigations=[
-                Ref(id=m.id, name=m.name) for m in technique.mitigations[:MAX_MITIGATIONS]
+            mitigations=mitigations,
+            detections=[
+                AnalyzedDetection(id=d.id, name=d.name, url=d.url)
+                for d in technique.detection_strategies
             ],
         )
+
+    @staticmethod
+    def _history(request: AnalyzeRequest) -> list[HistoryTurn] | None:
+        if not request.history:
+            return None
+        return [HistoryTurn(role=turn.role, content=turn.content) for turn in request.history]
 
 
 def _total(*counts: int | None) -> int | None:

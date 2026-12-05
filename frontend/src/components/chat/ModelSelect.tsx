@@ -8,6 +8,11 @@ interface ModelSelectProps {
   disabled?: boolean
 }
 
+const MODEL_LABELS: Record<string, string> = {
+  'attack-gemini': 'attack-gemini (wyszukiwanie + Gemini)',
+  'attack-search': 'attack-search (tylko lokalne wyszukiwanie)',
+}
+
 export function ModelSelect({ models, value, onChange, disabled = false }: ModelSelectProps) {
   return (
     <label className={styles.wrapper}>
@@ -20,7 +25,7 @@ export function ModelSelect({ models, value, onChange, disabled = false }: Model
       >
         {models.map((model) => (
           <option key={model.id} value={model.id}>
-            {model.id}
+            {MODEL_LABELS[model.id] ?? model.id}
           </option>
         ))}
       </select>

@@ -5,6 +5,16 @@ export interface AttackRef {
   name: string
 }
 
+export interface AnalyzedMitigation extends AttackRef {
+  url?: string
+  how?: string
+  standards?: string[]
+}
+
+export interface AnalyzedDetection extends AttackRef {
+  url?: string
+}
+
 export interface AnalyzedTechnique {
   id: string
   name: string
@@ -13,7 +23,8 @@ export interface AnalyzedTechnique {
   score: number
   matched_assets: AttackRef[]
   reason: string | null
-  mitigations: AttackRef[]
+  mitigations: AnalyzedMitigation[]
+  detections?: AnalyzedDetection[]
 }
 
 export interface AssetHit {
@@ -53,7 +64,11 @@ export function asAnalysis(value: unknown): Analysis | null {
     return null
   }
   const candidate = value as Partial<Analysis>
-  if (!Array.isArray(candidate.techniques) || typeof candidate.llm !== 'object') {
+  if (
+    !Array.isArray(candidate.techniques) ||
+    candidate.llm === null ||
+    typeof candidate.llm !== 'object'
+  ) {
     return null
   }
   return candidate as Analysis
