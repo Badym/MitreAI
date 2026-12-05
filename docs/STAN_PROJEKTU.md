@@ -25,6 +25,7 @@ Ten plik opisuje, co już działa, jak to działa i co zostało do zrobienia. Je
 | RAG 4. Warstwa LLM: Gemini wybiera i uzasadnia techniki, `POST /api/analyze` w serwisie `rag/` | zrobione |
 | RAG 5. Wzbogacenie opisu: Gemini -> wyszukiwanie -> Gemini, ocena na prawdziwych incydentach | zrobione |
 | RAG 3. Podpięcie do czatu: kontener `rag` w docker-compose, provider w backendzie, karty technik we frontendzie | zrobione |
+| 11. Odporność czatu na błędy modelu: zapis dopiero po odpowiedzi, 502 przy błędzie dostawcy, limit historii | zrobione |
 
 ## Dostępne endpointy
 
@@ -61,6 +62,7 @@ Każdy błąd aplikacji ma postać `{"detail": "komunikat po polsku"}`.
 | 404 | zasób nie istnieje albo należy do innego użytkownika |
 | 409 | e-mail jest już zajęty; admin próbuje zablokować siebie albo odebrać sobie rolę |
 | 422 | błędne dane wejściowe (np. za krótkie hasło, pusty prompt, nieznany model, dodatkowe pole `role` w rejestracji). Przy błędach walidacji FastAPI `detail` jest listą pól; frontend pokazuje wtedy „Sprawdź poprawność wpisanych danych”. |
+| 502 | dostawca modelu zgłosił `ModelUnavailableError` albo rzucił nieprzewidziany wyjątek; wiadomość nie jest zapisywana |
 
 ## Jak to działa
 
@@ -83,7 +85,7 @@ Każde żądanie przechodzi przez warstwy w jednym kierunku:
 | Kontroler | `app/controllers/` | przyjęcie żądania, wywołanie serwisu, kształt odpowiedzi | logiki, zapytań do bazy |
 | Serwis | `app/services/` | logika biznesowa, zgłaszanie błędów domenowych | nic nie wie o HTTP |
 | Repozytorium | `app/repositories/` | zapytania do MongoDB | logiki |
-| Integracja z modelami | `app/llm/` | wywołania modeli językowych (na razie atrapa) | logiki rozmów |
+| Integracja z modelami | `app/llm/` | wywołania modeli: `RagProvider` (serwis `rag`) albo atrapa `MockProvider` | logiki rozmów, zapisu w bazie |
 | Model | `app/models/` | kształt dokumentów w kolekcjach i indeksy | |
 | Schemat | `app/schemas/` | kształt i walidacja danych wejściowych oraz wyjściowych API | |
 
@@ -102,7 +104,7 @@ Pozostałe elementy:
    - sprawdza hasło przez argon2 w puli wątków (`run_in_threadpool`), żeby liczenie hasha nie blokowało innych żądań. Gdy konto nie istnieje, i tak liczy hash na sztucznym haśle, żeby czas odpowiedzi nie zdradzał, czy e-mail jest w bazie,
    - przy złym e-mailu i przy złym haśle zwraca ten sam błąd 401 „Nieprawidłowy e-mail lub hasło”,
    - odrzuca konto nieaktywne,
-   - zapisuje `last_login_at` i wystawia token JWT (HS256, `sub` = id użytkownika, `ver` = wersja tokenu konta, ważny `JWT_EXPIRE_MINUTES` minut).
+   - zapisuje `last_login_at` i wystawia token JWT (HS256, `sub` = id użytkownika, `ver` = wersja tokenu konta, ważny `JWT_EXPIRE_MINUTES` minut). Zapisywane jest tylko to jedno pole (`UserRepository.record_login`), a `ver` pochodzi z chwili sprawdzenia hasła. Dzięki temu zmiana hasła przez admina w trakcie czyjegoś logowania nie zostaje cofnięta, a token z takiego logowania od razu jest nieważny.
 3. Frontend zapisuje token w `localStorage` (klucz `mitreai.accessToken`), pobiera `GET /api/auth/me` i zapamiętuje użytkownika w `AuthProvider`.
 4. Każde kolejne żądanie z frontendu ma nagłówek `Authorization: Bearer <token>`, który dokleja `api/client.ts`.
 5. Po stronie backendu chroniony endpoint korzysta z `CurrentUserDep`. Ta zależność odczytuje token, sprawdza podpis i datę ważności, ładuje użytkownika z bazy i sprawdza, czy konto jest aktywne i czy `ver` z tokenu równa się `token_version` konta. Dzięki temu dezaktywacja konta i zmiana hasła odcinają dostęp od razu, także z wcześniej wydanym tokenem.
@@ -116,7 +118,7 @@ Pozostałe elementy:
 - Jeśli adres z `ADMIN_EMAIL` ma już zwykłe konto (np. ktoś je zarejestrował), backend nie nadaje mu automatycznie roli admina, bo dałoby to uprawnienia obcej osobie. Zapisuje ostrzeżenie w logach i normalnie startuje; trzeba wtedy ustawić inny `ADMIN_EMAIL` albo nadać rolę ręcznie w bazie.
 - Konto można założyć samemu przez rejestrację (opis niżej) albo może je założyć administrator przez `POST /api/users`. E-mail jest zapisywany małymi literami i musi być unikalny (409 przy duplikacie).
 - Zajęty e-mail jest wykrywany dwa razy: `UserService.create_user` sprawdza go przed liczeniem hasha (szybka odpowiedź 409), a unikalny indeks w bazie łapie przypadek dwóch rejestracji naraz. `UserRepository.create` zamienia błąd duplikatu indeksu `email` na `EmailTakenError` (409); duplikat innego indeksu przepuszcza dalej.
-- `PATCH /api/users/{id}` zmienia tylko przesłane pola. Nowe hasło jest od razu hashowane i zwiększa `token_version`, więc wszystkie wcześniej wydane tokeny tego konta przestają działać. Dezaktywacja (`is_active: false`) odcina dostęp natychmiast. Zmiana nazwy czy roli nie wylogowuje.
+- `PATCH /api/users/{id}` zmienia tylko przesłane pola, także w bazie (`$set`, a dla wersji tokenu `$inc`), więc dwie równoczesne zmiany tego samego konta, np. dezaktywacja w czasie liczenia hasha nowego hasła, nie nadpisują się nawzajem. Nowe hasło jest od razu hashowane i zwiększa `token_version`, więc wszystkie wcześniej wydane tokeny tego konta przestają działać. Dezaktywacja (`is_active: false`) odcina dostęp natychmiast. Zmiana nazwy czy roli nie wylogowuje.
 - Administrator nie może zablokować własnego konta ani odebrać sobie roli `admin` (409), żeby system nie został bez administratora.
 - Kont nie da się usunąć. Zamiast tego się je dezaktywuje, a historia rozmów zostaje.
 
@@ -130,7 +132,7 @@ Pozostałe elementy:
    - zakłada konto z rolą `user` przez `UserService.create_user` (e-mail małymi literami, hasło argon2),
    - wystawia token tą samą metodą co logowanie (`_issue_token`: zapis `last_login_at` i JWT).
 5. Frontend zapisuje token i pobiera `/api/auth/me` tą samą ścieżką co przy logowaniu (`AuthProvider.startSession`), więc po rejestracji użytkownik jest od razu zalogowany i trafia na czat.
-6. Przy wyłączonej rejestracji strona `/register` pokazuje kartę „Rejestracja jest wyłączona” z linkiem do logowania.
+6. Przy wyłączonej rejestracji strona `/register` pokazuje kartę „Rejestracja jest wyłączona” z linkiem do logowania. Do odpowiedzi backendu pokazuje sam nagłówek, więc formularz nie mignie, zanim zastąpi go ta karta.
 
 ### Rozmowy
 
@@ -138,6 +140,7 @@ Pozostałe elementy:
 - Lista jest posortowana po `updated_at` malejąco. `updated_at` zmienia się tylko przy nowej wiadomości, więc zmiana tytułu czy archiwizacja nie przestawiają kolejności.
 - Archiwizacja (`is_archived: true`) chowa rozmowę z listy. Archiwum pokazuje `?archived=true`.
 - Usunięcie kasuje najpierw wiadomości rozmowy, potem samą rozmowę.
+- Zmiana tytułu, modelu i archiwizacja zmieniają w bazie tylko przesłane pola (`$set` bez upsertu). Rozmowa usunięta w międzyczasie nie wraca, a zmiana kończy się 404.
 
 ### Wysyłanie promptu
 
@@ -145,18 +148,19 @@ Pozostałe elementy:
 
 1. Sprawdza, czy rozmowa należy do użytkownika.
 2. Ustala model: ten z formularza, a jeśli go nie ma, model rozmowy. Model spoza `AVAILABLE_MODELS` daje 422 „Nieznany model”.
-3. Zapisuje wiadomość użytkownika (`role: user`).
-4. Pobiera całą historię rozmowy i przekazuje ją dostawcy modelu (`LLMProvider.generate`).
-5. Zapisuje odpowiedź (`role: assistant`) razem z nazwą modelu, tokenami i polem `analysis` (na razie puste).
-6. Aktualizuje rozmowę: `updated_at`, model (wybrany model zostaje modelem rozmowy) i tytuł. Tytuł powstaje tylko wtedy, gdy rozmowa go jeszcze nie ma: z pierwszej linii promptu, maksymalnie 60 znaków.
+3. Pobiera ostatnie wiadomości rozmowy (razem z nowym promptem najwyżej `LLM_HISTORY_LIMIT`, domyślnie 20) i przekazuje je dostawcy modelu (`LLMProvider.generate`). Nowy prompt nie jest jeszcze zapisany. `RagProvider` wysyła z tej historii do Gemini najwyżej 6 wcześniejszych wiadomości.
+4. Gdy dostawca zgłosi `ModelUnavailableError` albo rzuci nieprzewidziany wyjątek, kończy żądaniem 502 i nic nie zapisuje, więc ten sam prompt można wysłać jeszcze raz. Inne błędy aplikacji zgłoszone przez dostawcę (np. `InvalidRequestError`) zachowują swój kod (np. 422). Nieprzewidziany wyjątek trafia do logów, a użytkownik widzi „Model nie odpowiada. Spróbuj ponownie za chwilę.”
+5. Po odpowiedzi zapisuje wiadomość użytkownika (`role: user`) i odpowiedź (`role: assistant`) razem z nazwą modelu, tokenami i polem `analysis`.
+6. Aktualizuje rozmowę: `updated_at`, model (wybrany model zostaje modelem rozmowy) i tytuł. Tytuł powstaje tylko wtedy, gdy rozmowa go jeszcze nie ma: z pierwszej linii promptu, maksymalnie 60 znaków. `ConversationRepository.register_message` zmienia tylko te pola (`$set`) i niczego nie wstawia, więc zmiana nazwy albo archiwizacja zrobiona w czasie odpowiedzi modelu zostaje. Gdy rozmowę w tym czasie usunięto, usuwa zapisane przed chwilą wiadomości i kończy 404, więc w bazie nie zostają wiadomości bez rozmowy.
 7. Zwraca obie wiadomości i zaktualizowaną rozmowę, żeby frontend mógł od razu odświeżyć czat i panel boczny.
 
-Prompt jest przesyłany jako formularz, a nie JSON, bo w kroku 7 dojdą do niego pliki. Pusty prompt (same spacje) i prompt dłuższy niż 20 000 znaków dają 422.
+Prompt jest przesyłany jako formularz, a nie JSON, bo w kroku 7 dojdą do niego pliki. Pusty prompt (same spacje albo inne niewidoczne znaki, np. separator `\x1c`) i prompt dłuższy niż 20 000 znaków dają 422, zanim backend wywoła model.
 
 ### Modele językowe
 
 - Lista modeli pochodzi z `AVAILABLE_MODELS` w `.env` (lista JSON). Pierwszy jest domyślny. Obsługuje ją `ModelService`: buduje listę z oznaczeniem modelu domyślnego (kontroler `/api/models` tylko ją zwraca) i sprawdza, czy wybrany model jest na liście.
-- `app/llm/provider.py` definiuje interfejs `LLMProvider` z jedną metodą `generate(model, history)`, która zwraca `ModelReply` (treść, tokeny, `analysis`).
+- `app/llm/provider.py` definiuje interfejs `LLMProvider` z jedną metodą `generate(model, history)`, która zwraca `ModelReply` (treść, tokeny, `analysis`). `history` to ostatnie wiadomości rozmowy od najstarszej, a ostatni element to bieżący prompt.
+- Dostawca nie zapisuje niczego w bazie. Gdy chce zgłosić błąd zamiast odpowiedzi, rzuca `ModelUnavailableError` z komunikatem po polsku (502, patrz „Wysyłanie promptu”).
 - Gdy ustawiony jest `RAG_URL` (w docker-compose ustawia się sam), odpowiada `RagProvider` (`app/llm/rag_provider.py`):
   - wysyła ostatnią wiadomość użytkownika do serwisu `rag` (`POST /api/analyze`, `input_type: auto`),
   - model `attack-search` oznacza samo wyszukiwanie (`use_llm: false`, opis nie trafia do Google), każdy inny: wyszukiwanie + Gemini,
@@ -188,7 +192,7 @@ Kolekcje i indeksy zakłada Beanie przy starcie backendu. `documents` czeka na k
 | `src/components/chat/` | `ChatComposer` (pole wiadomości), `MessageList` i `MessageBubble` (wiadomości), `ModelSelect` (wybór modelu) |
 | `src/components/system/` | `BackendStatusBadge` (kropka stanu backendu i bazy) |
 | `src/context/` | `AuthProvider` (zalogowany użytkownik) i `ConversationsProvider` (lista rozmów wspólna dla panelu i czatu) |
-| `src/hooks/` | `useAuth`, `useAuthOptions` (czy rejestracja jest włączona), `useConversations`, `useChat` (rozmowa i wysyłanie), `useModels`, `useBackendHealth` |
+| `src/hooks/` | `useAuth`, `useAuthOptions` (stan rejestracji: `loading`, `enabled`, `disabled` albo `unknown`, gdy nie udało się go pobrać; do odpowiedzi ekran logowania nie pokazuje linku, a strona rejestracji formularza), `useConversations`, `useChat` (rozmowa i wysyłanie), `useModels`, `useBackendHealth` |
 | `src/api/` | `client.ts` (fetch z tokenem i obsługą błędów) i po jednym pliku na zasób: `authApi`, `conversationsApi`, `messagesApi`, `modelsApi`, `healthApi` |
 | `src/types/` | typy odpowiedzi API: `auth.ts`, `chat.ts`, `health.ts` |
 
@@ -210,21 +214,23 @@ Kolekcje i indeksy zakłada Beanie przy starcie backendu. `documents` czeka na k
 
 ### Testy
 
-63 testy backendu (`uv run pytest`). Testy z bazą działają na prawdziwym MongoDB w osobnej bazie `mitreai_test`, czyszczonej po każdym teście. Fixture'y `admin_headers`, `user_headers` i `other_user_headers` z `tests/conftest.py` dają gotowe nagłówki z tokenem.
+83 testy backendu (`uv run pytest`). Testy z bazą działają na prawdziwym MongoDB w osobnej bazie `mitreai_test`, czyszczonej po każdym teście. Fixture'y `admin_headers`, `user_headers` i `other_user_headers` z `tests/conftest.py` dają gotowe nagłówki z tokenem.
 
-Testy nie korzystają z modelu podpiętego w aplikacji. `tests/conftest.py` podmienia `get_llm_provider` na `FakeLLMProvider` z `tests/fakes.py`, który odpowiada „Testowa odpowiedź modelu <nazwa>” i zapisuje, z jaką historią go wywołano (fixture `llm_provider`). Dzięki temu po podpięciu prawdziwego modelu testy nadal będą szybkie, darmowe i powtarzalne. Sam `MockProvider` ma osobny test w `test_llm.py`.
+Testy nie korzystają z modelu podpiętego w aplikacji. `tests/conftest.py` podmienia `get_llm_provider` na `FakeLLMProvider` z `tests/fakes.py`, który odpowiada „Testowa odpowiedź modelu <nazwa>” i zapisuje, z jaką historią go wywołano (fixture `llm_provider`). Atrapa potrafi też rzucić wyjątek (`llm_provider.error`), co sprawdza obsługę awarii modelu. Dzięki temu testy API nie łączą się z serwisem `rag` i są szybkie, darmowe i powtarzalne. `MockProvider` i `RagProvider` mają osobne testy w `test_llm.py` i `test_rag_provider.py`.
 
 | Plik | Co sprawdza |
 |---|---|
 | `test_health.py` | health z podmienionym repozytorium, bez bazy (200, 503, Swagger pod `/api`) |
 | `test_llm.py` | odpowiedź `MockProvider` z nazwą modelu |
+| `test_rag_provider.py` | `RagProvider` z podmienionym serwerem HTTP: ostatnia wiadomość z historią, samo wyszukiwanie bez historii, pomijanie komunikatów o niedostępności w historii, odpowiedź zamiast błędu przy niedostępnym serwisie, tekst odpowiedzi |
 | `test_security.py` | hashowanie haseł i tokeny (wersja w tokenie, stary token bez wersji, wygasły, podpisany innym kluczem, uszkodzony) |
-| `test_auth.py` | admin przy starcie bez duplikatów, start przy `ADMIN_EMAIL` zajętym przez zwykłe konto, nowy admin gdy dotychczasowy jest nieaktywny, logowanie niezależne od wielkości liter, za długie hasło, te same błędy dla złego e-maila i hasła, `/me`, dezaktywacja konta |
+| `test_auth.py` | admin przy starcie bez duplikatów, start przy `ADMIN_EMAIL` zajętym przez zwykłe konto, nowy admin gdy dotychczasowy jest nieaktywny, logowanie niezależne od wielkości liter, za długie hasło, te same błędy dla złego e-maila i hasła, `/me`, dezaktywacja konta, zmiana hasła w trakcie logowania nie zostaje cofnięta |
 | `test_user_repository.py` | duplikat e-maila jako `EmailTakenError`, duplikat innego indeksu przepuszczony dalej |
 | `test_registration.py` | rejestracja z od razu zalogowaniem i rolą `user`, późniejsze logowanie, duplikat e-maila (także inną wielkością liter i przy dwóch rejestracjach naraz), odrzucenie pola `role`, walidacja danych, `/api/auth/options`, wyłączona rejestracja (403) |
-| `test_users.py` | zakładanie kont, duplikat, za krótkie hasło, 403 dla zwykłego użytkownika, dezaktywacja, reset hasła i wylogowanie starych sesji, zmiana nazwy bez wylogowania, admin nie może zablokować siebie, 404 |
-| `test_conversations.py` | model domyślny, nieznany model, lista tylko własnych rozmów, 404 dla cudzej rozmowy, zmiana tytułu i modelu, archiwum, usuwanie z wiadomościami |
-| `test_messages.py` | odpowiedź modelu, przekazanie modelowi całej historii rozmowy, tytuł z promptu i jego skracanie, wybór modelu, nieznany model, pusty prompt, kolejność wiadomości, przesuwanie rozmowy na górę listy, cudza rozmowa, lista modeli |
+| `test_users.py` | zakładanie kont, duplikat, za krótkie hasło, 403 dla zwykłego użytkownika, dezaktywacja, reset hasła i wylogowanie starych sesji, zmiana nazwy bez wylogowania, admin nie może zablokować siebie, dezaktywacja w czasie zmiany hasła nie zostaje cofnięta, 404 |
+| `test_conversations.py` | model domyślny, nieznany model, lista tylko własnych rozmów, 404 dla cudzej rozmowy, zmiana tytułu i modelu, archiwum, usuwanie z wiadomościami, zmiana rozmowy usuniętej w międzyczasie (404, rozmowa nie wraca) |
+| `test_model_failures.py` | błąd modelu daje 502 i nic nie zapisuje, nieprzewidziany wyjątek dostawcy jako 502, błąd domenowy dostawcy z własnym kodem, ponowne wysłanie po awarii, limit historii przekazywanej modelowi (także limit 1) |
+| `test_messages.py` | odpowiedź modelu, przekazanie modelowi historii rozmowy, tytuł z promptu i jego skracanie, wybór modelu, nieznany model, pusty prompt, prompt z samych niewidocznych znaków, tytuł z takiego promptu, kolejność wiadomości, przesuwanie rozmowy na górę listy, cudza rozmowa, lista modeli, usunięcie i zmiana nazwy rozmowy w czasie odpowiedzi modelu |
 
 ## Znane ograniczenia
 
@@ -243,6 +249,40 @@ Testy nie korzystają z modelu podpiętego w aplikacji. `tests/conftest.py` podm
 - Backend działa na Pythonie 3.13. Instalacja 3.12 przez uv nie działała na komputerze deweloperskim.
 
 ## Dziennik zmian
+
+### 2026-12-05: poprawki po trzecim code review
+
+- Prompt z samych niewidocznych znaków (np. `\x1c`) daje 422 i nie trafia do modelu. Wcześniej przechodził walidację, bo Pydantic i Python inaczej rozumieją białe znaki, a tworzenie tytułu kończyło się błędem 500 po zapisaniu wiadomości.
+- `title_from_prompt` zwraca pusty tytuł zamiast rzucać wyjątek, gdy w prompcie nie ma widocznego tekstu.
+- Frontend: strona `/register` do odpowiedzi backendu pokazuje sam nagłówek, więc przy wyłączonej rejestracji formularz już nie mruga.
+- 2 nowe testy (razem 83); oba nie przechodziły na wcześniejszym kodzie.
+
+### 2026-12-05: poprawki po drugim code review
+
+- Zmiana konta przez admina zapisuje tylko przesłane pola (`$set`, `$inc` dla wersji tokenu). Wcześniej zapis całego konta po liczeniu hasha mógł cofnąć równoczesną dezaktywację.
+- Zmiana tytułu, modelu i archiwizacja rozmowy przez `$set` bez upsertu: nie przywraca rozmowy usuniętej w międzyczasie (404).
+- Po odpowiedzi modelu najpierw zapis wiadomości, potem rozmowy; gdy rozmowy już nie ma, wiadomości są usuwane, więc nie zostają w bazie bez rozmowy.
+- Frontend: ekran logowania nie pokazuje linku „Zarejestruj się” przed odpowiedzią backendu, więc przy wyłączonej rejestracji link już nie mruga.
+- `UserRepository.save` i `ConversationRepository.save` usunięte, bo nic ich już nie używa.
+- 2 nowe testy (razem 81); oba nie przechodziły na wcześniejszym sposobie zapisu.
+
+### 2026-12-05: poprawki po code review
+
+- `LLM_HISTORY_LIMIT=1` wysyłał do modelu całą rozmowę (`limit(0)` w MongoDB to brak limitu); teraz tylko sam prompt.
+- Logowanie zapisuje tylko `last_login_at` zamiast całego konta, więc nie cofa równoczesnej zmiany hasła i nie przywraca starych tokenów.
+- Po odpowiedzi modelu rozmowa jest aktualizowana przez `$set` bez upsertu: usunięta w tym czasie rozmowa nie wraca (404), a zmiana nazwy i archiwizacja zostają.
+- Błędy aplikacji zgłoszone przez dostawcę modelu zachowują swój kod HTTP zamiast ogólnego 502.
+- Frontend: link „Zarejestruj się” widać także wtedy, gdy nie udało się pobrać `/api/auth/options`; długość hasła liczona w znakach jak w backendzie (emoji to jeden znak).
+- Opis `LLM_HISTORY_LIMIT` mówi, że RAG i tak bierze najwyżej 6 wcześniejszych wiadomości.
+- 5 nowych testów (razem 79); każdy z nich nie przechodził na kodzie sprzed poprawek.
+
+### 2026-12-05: scalenie z main i odporność czatu na błędy modelu
+
+- Gałąź z rejestracją połączona z `main` (serwis RAG, `RagProvider`, karty technik). Konflikty tylko w `.env.example` i dokumentacji.
+- `MessageService` najpierw pyta model, a dopiero potem zapisuje obie wiadomości. Błąd dostawcy nie zostawia w rozmowie wiadomości bez odpowiedzi.
+- Nowy błąd `ModelUnavailableError` (HTTP 502). Nieprzewidziany wyjątek dostawcy jest logowany i zamieniany na 502 „Model nie odpowiada…” zamiast 500.
+- Do modelu trafia najwyżej `LLM_HISTORY_LIMIT` ostatnich wiadomości (domyślnie 20) zamiast całej rozmowy (`MessageRepository.list_recent`).
+- Testy: `tests/helpers.py` ma wspólne `override_settings`, `new_conversation_id` i `send_message`; nowy plik `test_model_failures.py`. Razem 74 testy.
 
 ### 2026-12-04: wzbogacenie opisu (Gemini -> wyszukiwanie -> Gemini)
 

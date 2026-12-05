@@ -25,6 +25,7 @@
    | `ADMIN_PASSWORD` | hasło pierwszego administratora |
    | `REGISTRATION_ENABLED` | `true` (każdy może założyć konto na `/register`) albo `false` (konta zakłada tylko admin) |
    | `AVAILABLE_MODELS` | lista modeli w formacie JSON, pierwszy jest domyślny: `["attack-gemini","attack-search"]` (Gemini albo samo wyszukiwanie) |
+   | `LLM_HISTORY_LIMIT` | opcjonalnie: ile ostatnich wiadomości rozmowy (razem z nowym promptem) backend przekazuje dostawcy modelu, domyślnie 20. Serwis RAG i tak bierze z nich najwyżej 6 wcześniejszych, a `attack-search` żadnej |
 
    Plik `.env` jest w `.gitignore` i nie trafia do repozytorium.
 
@@ -67,8 +68,8 @@ Wszystkie porty są wystawione tylko na `127.0.0.1`. Zmienisz je w `.env` (`FRON
 2. Kliknij **Authorize** i zaloguj się jako `jan@example.com` (Swagger nie bierze tokenu z odpowiedzi rejestracji automatycznie).
 3. Konto może też założyć administrator przez `POST /api/users` (po zalogowaniu jako admin).
 4. `POST /api/conversations` z pustym `{}`: zapamiętaj `id` z odpowiedzi.
-5. `POST /api/conversations/{conversation_id}/messages`: wpisz `id`, w `content` dowolny opis komponentu, `model` zostaw pusty albo wpisz `mock-large`.
-6. W odpowiedzi `assistant_message.content` to „Odpowiedź z modelu …”, a `conversation.title` to początek Twojego promptu.
+5. `POST /api/conversations/{conversation_id}/messages`: wpisz `id`, w `content` dowolny opis komponentu, `model` zostaw pusty albo wpisz `attack-search` (samo wyszukiwanie, bez Gemini).
+6. W odpowiedzi `assistant_message.content` to tekstowa lista technik, `assistant_message.analysis` cały wynik serwisu RAG, a `conversation.title` to początek Twojego promptu. Bez serwisu RAG (backend uruchomiony bez Dockera) odpowiada atrapa: „Odpowiedź z modelu …”.
 7. `GET /api/conversations` pokazuje rozmowę na górze listy.
 
 ## Codzienna praca z Dockerem
@@ -145,11 +146,12 @@ npm run lint && npm run build
 | Backend nie wstaje, w `docker compose logs backend` jest błąd o `jwt_secret` | `JWT_SECRET` jest pusty albo krótszy niż 32 znaki. |
 | W logach backendu: „Brak konta administratora” | W bazie nie ma admina, a `ADMIN_EMAIL` lub `ADMIN_PASSWORD` jest pusty. Uzupełnij `.env` i zrestartuj backend: `docker compose restart backend`. |
 | Hasło administratora z `.env` nie działa | Admin dostaje hasło z `.env` tylko przy pierwszym starcie. Późniejsza zmiana `.env` nie zmienia hasła w bazie. Żeby założyć admina od nowa: `docker compose down -v` (usuwa wszystkie dane), potem `docker compose up -d`. |
-| `port is already allocated` | Port jest zajęty przez inny program. Zmień `FRONTEND_PORT`, `BACKEND_PORT` lub `MONGO_PORT` w `.env`. |
+| `port is already allocated` | Port jest zajęty przez inny program. Zmień `FRONTEND_PORT`, `BACKEND_PORT`, `MONGO_PORT` lub `RAG_PORT` w `.env` (np. `RAG_PORT=8002`, gdy 8001 zajmuje inny projekt). |
 | Testy kończą się `ServerSelectionTimeoutError` | MongoDB nie działa. Uruchom `docker compose up -d mongo`. |
 | Wysłanie promptu zwraca 422 „Nieznany model” | Nazwa modelu nie jest na liście `AVAILABLE_MODELS`. Sprawdź `GET /api/models`. |
 | Strona `/register` pokazuje „Rejestracja jest wyłączona” | W `.env` jest `REGISTRATION_ENABLED=false`. Ustaw `true` i zrestartuj backend: `docker compose up -d backend`. |
 | Docker Desktop od razu się zamyka z błędem o pliku `dockerInference` | Po poprzedniej sesji został zablokowany plik gniazda. Zamknij Docker Desktop, przemianuj katalog `%LOCALAPPDATA%\Docker\run` (np. na `run.stary`) i uruchom Dockera ponownie; założy nowy katalog. |
 | Frontend pokazuje „Backend niedostępny” | Backend nie działa albo jeszcze startuje. Sprawdź `docker compose ps` i `docker compose logs backend`. |
 | Odpowiedź w czacie: „Serwis analizy MITRE ATT&CK jest chwilowo niedostępny” | Kontener `rag` jeszcze startuje (pierwszy start pobiera model) albo padł. Sprawdź `docker compose logs rag`. |
+| Wysłanie promptu kończy się komunikatem „Model nie odpowiada. Spróbuj ponownie za chwilę.” (HTTP 502) | Dostawca modelu rzucił nieprzewidziany wyjątek. Szczegóły są w `docker compose logs backend`. Wiadomość nie została zapisana, tekst wraca do pola i można go wysłać ponownie. |
 | Karty pokazują komunikat, że Gemini nie odpowiedział | Brak klucza w `rag/.env`, limit darmowego progu albo przeciążenie Google. Pokazane są wyniki samego wyszukiwania; spróbuj za chwilę. |

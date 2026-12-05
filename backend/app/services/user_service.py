@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 from app.core.exceptions import ConflictError, EmailTakenError, NotFoundError
 from app.core.security import hash_password
@@ -48,17 +49,17 @@ class UserService:
         if user.id == acting_admin.id:
             self._protect_own_admin_access(changes)
 
-        if changes.display_name is not None:
-            user.display_name = changes.display_name
-        if changes.role is not None:
-            user.role = changes.role
-        if changes.is_active is not None:
-            user.is_active = changes.is_active
+        fields: dict[str, Any] = changes.model_dump(exclude_none=True, exclude={"password"})
         if changes.password is not None:
-            user.password_hash = await hash_password(changes.password)
-            user.token_version += 1
+            fields["password_hash"] = await hash_password(changes.password)
 
-        return await self._users.save(user)
+        # Nowe hasło zwiększa token_version, więc wcześniej wydane tokeny przestają działać.
+        updated = await self._users.update_fields(
+            user.id, fields, new_token_version=changes.password is not None
+        )
+        if updated is None:
+            raise NotFoundError("Nie znaleziono użytkownika")
+        return updated
 
     async def ensure_admin_exists(self, email: str | None, password: str | None) -> None:
         if await self._users.exists_active_admin():

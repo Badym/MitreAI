@@ -1,21 +1,15 @@
-from httpx import AsyncClient, Response
+import pytest
+from httpx import AsyncClient
 
+from app.llm.provider import ModelReply
+from app.models.conversation import Conversation
+from app.models.message import Message
+from app.services.conversation_service import title_from_prompt
 from tests.fakes import FakeLLMProvider, fake_reply
+from tests.helpers import new_conversation_id
+from tests.helpers import send_message as send
 
 PROMPT = "Sterownik PLC S7-1200 z dostępem przez VPN"
-
-
-async def new_conversation_id(client: AsyncClient, headers: dict[str, str]) -> str:
-    response = await client.post("/api/conversations", json={}, headers=headers)
-    return response.json()["id"]
-
-
-async def send(
-    client: AsyncClient, headers: dict[str, str], conversation_id: str, **form: str
-) -> Response:
-    return await client.post(
-        f"/api/conversations/{conversation_id}/messages", data=form, headers=headers
-    )
 
 
 async def test_send_message_returns_model_reply(
@@ -92,6 +86,23 @@ async def test_blank_prompt_returns_422(client: AsyncClient, user_headers: dict[
     assert response.status_code == 422
 
 
+async def test_prompt_without_visible_text_returns_422(
+    client: AsyncClient, user_headers: dict[str, str], llm_provider: FakeLLMProvider
+) -> None:
+    conversation_id = await new_conversation_id(client, user_headers)
+
+    response = await send(client, user_headers, conversation_id, content="\x1c\x1d")
+
+    assert response.status_code == 422
+    assert llm_provider.calls == []
+    assert await Message.find_all().count() == 0
+
+
+def test_title_from_prompt_without_visible_text_is_empty() -> None:
+    assert title_from_prompt("\x1c\x1d") == ""
+    assert title_from_prompt("\n  Sterownik PLC  \ndrugi wiersz") == "Sterownik PLC"
+
+
 async def test_messages_are_listed_in_order(
     client: AsyncClient, user_headers: dict[str, str]
 ) -> None:
@@ -151,3 +162,52 @@ async def test_models_endpoint_lists_models_with_default(
         {"id": "mock-large", "is_default": False},
     ]
     assert anonymous.status_code == 401
+
+
+async def test_conversation_deleted_while_model_answers_stays_deleted(
+    client: AsyncClient,
+    user_headers: dict[str, str],
+    llm_provider: FakeLLMProvider,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conversation_id = await new_conversation_id(client, user_headers)
+    answer = llm_provider.generate
+
+    async def delete_then_answer(model: str, history: list[Message]) -> ModelReply:
+        await client.delete(f"/api/conversations/{conversation_id}", headers=user_headers)
+        return await answer(model, history)
+
+    monkeypatch.setattr(llm_provider, "generate", delete_then_answer)
+
+    response = await send(client, user_headers, conversation_id, content=PROMPT)
+
+    assert response.status_code == 404
+    assert await Conversation.find_all().count() == 0
+    assert await Message.find_all().count() == 0
+
+
+async def test_rename_while_model_answers_is_kept(
+    client: AsyncClient,
+    user_headers: dict[str, str],
+    llm_provider: FakeLLMProvider,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conversation_id = await new_conversation_id(client, user_headers)
+    answer = llm_provider.generate
+
+    async def rename_then_answer(model: str, history: list[Message]) -> ModelReply:
+        await client.patch(
+            f"/api/conversations/{conversation_id}",
+            json={"title": "Moja nazwa", "is_archived": True},
+            headers=user_headers,
+        )
+        return await answer(model, history)
+
+    monkeypatch.setattr(llm_provider, "generate", rename_then_answer)
+
+    response = await send(client, user_headers, conversation_id, content=PROMPT)
+
+    assert response.status_code == 201
+    conversation = response.json()["conversation"]
+    assert conversation["title"] == "Moja nazwa"
+    assert conversation["is_archived"] is True

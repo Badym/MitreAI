@@ -7,8 +7,16 @@ from app.core.exceptions import ConflictError
 from app.main import create_initial_admin
 from app.models.user import User, UserRole
 from app.repositories.user_repository import UserRepository
+from app.services import auth_service
 from app.services.user_service import UserService
-from tests.helpers import ADMIN_EMAIL, ADMIN_PASSWORD, bearer, login
+from tests.helpers import (
+    ADMIN_EMAIL,
+    ADMIN_PASSWORD,
+    USER_PASSWORD,
+    bearer,
+    create_user,
+    login,
+)
 
 
 async def test_admin_created_on_startup_can_log_in(client: AsyncClient) -> None:
@@ -132,3 +140,26 @@ async def test_create_user_rejects_duplicate_email(app: FastAPI) -> None:
 
     with pytest.raises(ConflictError):
         await user_service.create_user("OLA@example.com", "inne-haslo", "Ola 2")
+
+
+async def test_password_reset_during_login_is_not_undone(
+    client: AsyncClient, admin_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_id = (await create_user(client, admin_headers, "jan@example.com")).json()["id"]
+    check_password = auth_service.verify_password
+
+    async def check_then_reset(password: str, password_hash: str) -> bool:
+        matches = await check_password(password, password_hash)
+        await client.patch(
+            f"/api/users/{user_id}", json={"password": "nowe-haslo-jana"}, headers=admin_headers
+        )
+        return matches
+
+    monkeypatch.setattr(auth_service, "verify_password", check_then_reset)
+    racing_login = await login(client, "jan@example.com", USER_PASSWORD)
+    monkeypatch.undo()
+
+    token = racing_login.json()["access_token"]
+    assert (await client.get("/api/auth/me", headers=bearer(token))).status_code == 401
+    assert (await login(client, "jan@example.com", USER_PASSWORD)).status_code == 401
+    assert (await login(client, "jan@example.com", "nowe-haslo-jana")).status_code == 200

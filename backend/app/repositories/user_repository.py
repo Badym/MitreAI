@@ -1,4 +1,8 @@
-from beanie import PydanticObjectId
+from datetime import datetime
+from typing import Any
+
+from beanie import PydanticObjectId, UpdateResponse
+from beanie.operators import Set
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
@@ -30,5 +34,21 @@ class UserRepository:
                 raise EmailTakenError() from error
             raise
 
-    async def save(self, user: User) -> User:
-        return await user.save()
+    async def update_fields(
+        self, user_id: PydanticObjectId, fields: dict[str, Any], new_token_version: bool = False
+    ) -> User | None:
+        # Tylko przesłane pola: zapis całego dokumentu cofnąłby równoczesne zmiany innych pól
+        # (np. dezaktywację w czasie liczenia hasha). None, gdy konta już nie ma.
+        update: dict[str, Any] = {}
+        if fields:
+            update["$set"] = fields
+        if new_token_version:
+            update["$inc"] = {"token_version": 1}
+        query = User.find_one(User.id == user_id)
+        if not update:
+            return await query
+        return await query.update(update, response_type=UpdateResponse.NEW_DOCUMENT)
+
+    async def record_login(self, user_id: PydanticObjectId, logged_in_at: datetime) -> None:
+        # Tylko to jedno pole: zapis całego dokumentu cofnąłby zmianę hasła zrobioną w tym czasie.
+        await User.find_one(User.id == user_id).update(Set({User.last_login_at: logged_in_at}))

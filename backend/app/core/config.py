@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     registration_enabled: bool = True
 
     available_models: list[str] = Field(default=["mock-small", "mock-large"], min_length=1)
+    # Ile ostatnich wiadomości rozmowy (razem z nowym promptem) backend przekazuje dostawcy.
+    # RagProvider wysyła z nich do Gemini najwyżej 6 wcześniejszych.
+    llm_history_limit: int = Field(default=20, ge=1)
 
     # Serwis RAG (katalog rag/). Ustawiony: odpowiada RagProvider; pusty: atrapa MockProvider.
     rag_url: str | None = None

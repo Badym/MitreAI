@@ -4,9 +4,8 @@ import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient, Response
 
-from app.core.config import get_settings
 from app.models.user import User
-from tests.helpers import bearer, login
+from tests.helpers import bearer, login, override_settings
 
 PASSWORD = "haslo-rejestracji"
 
@@ -20,11 +19,6 @@ async def register(
 ) -> Response:
     payload = {"email": email, "password": password, "display_name": display_name, **extra}
     return await client.post("/api/auth/register", json=payload)
-
-
-def disable_registration(app: FastAPI) -> None:
-    settings = get_settings().model_copy(update={"registration_enabled": False})
-    app.dependency_overrides[get_settings] = lambda: settings
 
 
 async def test_register_creates_regular_account_and_logs_in(client: AsyncClient) -> None:
@@ -99,7 +93,7 @@ async def test_options_report_that_registration_is_enabled(client: AsyncClient) 
 
 
 async def test_disabled_registration_returns_403(app: FastAPI, client: AsyncClient) -> None:
-    disable_registration(app)
+    override_settings(app, registration_enabled=False)
 
     response = await register(client, "nowy@example.com")
     options = await client.get("/api/auth/options")

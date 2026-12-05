@@ -70,7 +70,7 @@ class AuthService:
         return user
 
     async def _issue_token(self, user: User) -> str:
-        user.last_login_at = utc_now()
-        await self._users.save(user)
+        # Wersja z chwili sprawdzenia hasła: po zmianie hasła w międzyczasie token jest nieważny.
         claims = TokenClaims(subject=str(user.id), version=user.token_version)
+        await self._users.record_login(user.id, utc_now())
         return create_access_token(claims, self._secret, self._token_lifetime)

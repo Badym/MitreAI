@@ -11,6 +11,18 @@ class MessageRepository:
             .to_list()
         )
 
+    async def list_recent(self, conversation_id: PydanticObjectId, limit: int) -> list[Message]:
+        # limit(0) w MongoDB oznacza „bez limitu”, więc zero wiadomości trzeba obsłużyć osobno.
+        if limit < 1:
+            return []
+        newest_first = (
+            await Message.find(Message.conversation_id == conversation_id)
+            .sort("-created_at", "-_id")
+            .limit(limit)
+            .to_list()
+        )
+        return list(reversed(newest_first))
+
     async def create(self, message: Message) -> Message:
         return await message.insert()
 

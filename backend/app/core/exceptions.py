@@ -27,3 +27,7 @@ class EmailTakenError(ConflictError):
 
 class InvalidRequestError(AppError):
     pass
+
+
+class ModelUnavailableError(AppError):
+    pass

@@ -1,3 +1,5 @@
+from typing import Any
+
 from app.core.exceptions import NotFoundError
 from app.models.common import utc_now
 from app.models.conversation import Conversation
@@ -11,7 +13,8 @@ TITLE_MAX_LENGTH = 60
 
 
 def title_from_prompt(prompt: str) -> str:
-    first_line = prompt.strip().splitlines()[0]
+    lines = prompt.strip().splitlines()
+    first_line = lines[0].strip() if lines else ""
     if len(first_line) <= TITLE_MAX_LENGTH:
         return first_line
     return first_line[: TITLE_MAX_LENGTH - 1].rstrip() + "…"
@@ -46,14 +49,14 @@ class ConversationService:
     ) -> Conversation:
         conversation = await self.get_conversation(user, conversation_id)
 
-        if changes.title is not None:
-            conversation.title = changes.title
+        fields: dict[str, Any] = changes.model_dump(exclude_none=True)
         if changes.model is not None:
-            conversation.model = self._models.resolve(changes.model)
-        if changes.is_archived is not None:
-            conversation.is_archived = changes.is_archived
+            fields["model"] = self._models.resolve(changes.model)
 
-        return await self._conversations.save(conversation)
+        updated = await self._conversations.update_fields(conversation.id, fields)
+        if updated is None:
+            raise NotFoundError("Nie znaleziono rozmowy")
+        return updated
 
     async def delete_conversation(self, user: User, conversation_id: str) -> None:
         conversation = await self.get_conversation(user, conversation_id)
@@ -63,8 +66,9 @@ class ConversationService:
     async def register_message(
         self, conversation: Conversation, model: str, prompt: str
     ) -> Conversation:
-        conversation.model = model
-        conversation.updated_at = utc_now()
-        if not conversation.title:
-            conversation.title = title_from_prompt(prompt)
-        return await self._conversations.save(conversation)
+        updated = await self._conversations.register_message(
+            conversation.id, model, utc_now(), title_from_prompt(prompt)
+        )
+        if updated is None:
+            raise NotFoundError("Nie znaleziono rozmowy")
+        return updated

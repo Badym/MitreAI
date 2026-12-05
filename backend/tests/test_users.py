@@ -1,5 +1,7 @@
+import pytest
 from httpx import AsyncClient
 
+from app.services import user_service
 from tests.helpers import USER_PASSWORD, create_user, login, login_headers
 
 MISSING_ID = "6a0000000000000000000000"
@@ -139,3 +141,25 @@ async def test_unknown_user_returns_404(client: AsyncClient, admin_headers: dict
 
     assert missing.status_code == 404
     assert malformed.status_code == 404
+
+
+async def test_deactivation_during_password_reset_is_kept(
+    client: AsyncClient, admin_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_id = (await create_user(client, admin_headers, "jan@example.com")).json()["id"]
+    hash_password = user_service.hash_password
+
+    async def deactivate_then_hash(password: str) -> str:
+        await client.patch(
+            f"/api/users/{user_id}", json={"is_active": False}, headers=admin_headers
+        )
+        return await hash_password(password)
+
+    monkeypatch.setattr(user_service, "hash_password", deactivate_then_hash)
+    response = await client.patch(
+        f"/api/users/{user_id}", json={"password": "nowe-haslo-123"}, headers=admin_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json()["is_active"] is False
+    assert (await login(client, "jan@example.com", "nowe-haslo-123")).status_code == 401

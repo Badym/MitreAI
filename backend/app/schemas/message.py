@@ -2,12 +2,25 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from beanie import PydanticObjectId
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
 
 from app.models.message import MessageRole
 from app.schemas.conversation import ConversationResponse
 
-Prompt = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)]
+
+def require_visible_text(prompt: str) -> str:
+    # Pydantic obcina białe znaki według Unicode, a Python uznaje za nie też np. \x1c.
+    # Bez tego prompt z samych takich znaków przechodziłby walidację, choć nic w nim nie widać.
+    if not prompt.strip():
+        raise ValueError("Wiadomość nie może być pusta")
+    return prompt
+
+
+Prompt = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=20000),
+    AfterValidator(require_visible_text),
+]
 
 
 class MessageCreateForm(BaseModel):

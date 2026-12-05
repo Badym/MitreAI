@@ -1,6 +1,9 @@
+import pytest
 from httpx import AsyncClient
 
+from app.models.conversation import Conversation
 from app.models.message import Message
+from app.repositories.conversation_repository import ConversationRepository
 
 
 async def create_conversation(client: AsyncClient, headers: dict[str, str], **payload: str) -> dict:
@@ -96,3 +99,25 @@ async def test_delete_removes_conversation_with_messages(
     get_after = await client.get(f"/api/conversations/{conversation_id}", headers=user_headers)
     assert get_after.status_code == 404
     assert await Message.find_all().count() == 0
+
+
+async def test_update_does_not_restore_conversation_deleted_meanwhile(
+    client: AsyncClient, user_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conversation = await create_conversation(client, user_headers)
+    load = ConversationRepository.get_by_id
+
+    async def load_then_delete(
+        repository: ConversationRepository, conversation_id: str
+    ) -> Conversation | None:
+        loaded = await load(repository, conversation_id)
+        await Conversation.find_one(Conversation.id == loaded.id).delete()
+        return loaded
+
+    monkeypatch.setattr(ConversationRepository, "get_by_id", load_then_delete)
+    response = await client.patch(
+        f"/api/conversations/{conversation['id']}", json={"title": "Nowa"}, headers=user_headers
+    )
+
+    assert response.status_code == 404
+    assert await Conversation.find_all().count() == 0

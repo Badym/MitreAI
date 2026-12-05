@@ -6,6 +6,7 @@ from app.core.exceptions import (
     AuthenticationError,
     ConflictError,
     InvalidRequestError,
+    ModelUnavailableError,
     NotFoundError,
     PermissionDeniedError,
 )
@@ -16,6 +17,7 @@ STATUS_BY_ERROR: dict[type[AppError], int] = {
     NotFoundError: status.HTTP_404_NOT_FOUND,
     ConflictError: status.HTTP_409_CONFLICT,
     InvalidRequestError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ModelUnavailableError: status.HTTP_502_BAD_GATEWAY,
 }
 
 

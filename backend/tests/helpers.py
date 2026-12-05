@@ -1,4 +1,7 @@
+from fastapi import FastAPI
 from httpx import AsyncClient, Response
+
+from app.core.config import get_settings
 
 ADMIN_EMAIL = "admin@example.com"
 ADMIN_PASSWORD = "admin-password"
@@ -46,3 +49,21 @@ async def create_user_headers(
 ) -> dict[str, str]:
     await create_user(client, admin_headers, email)
     return await login_headers(client, email, USER_PASSWORD)
+
+
+def override_settings(app: FastAPI, **changes: object) -> None:
+    settings = get_settings().model_copy(update=changes)
+    app.dependency_overrides[get_settings] = lambda: settings
+
+
+async def new_conversation_id(client: AsyncClient, headers: dict[str, str]) -> str:
+    response = await client.post("/api/conversations", json={}, headers=headers)
+    return response.json()["id"]
+
+
+async def send_message(
+    client: AsyncClient, headers: dict[str, str], conversation_id: str, **form: str
+) -> Response:
+    return await client.post(
+        f"/api/conversations/{conversation_id}/messages", data=form, headers=headers
+    )

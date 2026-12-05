@@ -106,8 +106,9 @@ def get_message_service(
     messages: MessageRepositoryDep,
     models: ModelServiceDep,
     provider: LLMProviderDep,
+    settings: SettingsDep,
 ) -> MessageService:
-    return MessageService(conversations, messages, models, provider)
+    return MessageService(conversations, messages, models, provider, settings.llm_history_limit)
 
 
 HealthServiceDep = Annotated[HealthService, Depends(get_health_service)]
