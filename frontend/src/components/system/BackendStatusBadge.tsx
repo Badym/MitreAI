@@ -3,7 +3,9 @@ import { StatusBadge, type StatusTone } from '../ui/StatusBadge'
 
 const STATUS_VIEW: Record<BackendStatus, { tone: StatusTone; label: string }> = {
   checking: { tone: 'neutral', label: 'Sprawdzanie backendu' },
-  online: { tone: 'success', label: 'Backend i baza działają' },
+  online: { tone: 'success', label: 'System gotowy (API, baza, RAG)' },
+  'rag-loading': { tone: 'warning', label: 'Serwis RAG się uruchamia' },
+  mock: { tone: 'neutral', label: 'Backend i baza działają (tryb bez RAG)' },
   degraded: { tone: 'warning', label: 'Baza danych niedostępna' },
   offline: { tone: 'danger', label: 'Backend niedostępny' },
 }

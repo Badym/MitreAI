@@ -30,7 +30,10 @@ Aplikacja: http://localhost:8080, Swagger: http://localhost:8080/api/docs. Szcze
 |---|---|---|
 | `frontend` | React + Vite, serwowany przez nginx, który przekazuje `/api` do backendu | 8080 |
 | `backend` | FastAPI, Python 3.13, uv, Beanie | 8000 |
+| `rag` | FastAPI, wiedza MITRE ATT&CK for ICS, wyszukiwanie (bge-m3, CPU) i Gemini; opis w [rag/README.md](rag/README.md) | 8001 |
 | `mongo` | MongoDB 8.0 | 27017 |
+
+Odpowiedź w czacie: frontend → backend → `rag` (`POST /api/analyze`) → wyszukiwanie technik + Gemini → backend zapisuje odpowiedź z wynikiem w polu `analysis` → frontend rysuje karty technik.
 
 ## Struktura repozytorium
 
@@ -47,10 +50,11 @@ MitreAI/
 │   │   ├── controllers/       # endpointy HTTP
 │   │   ├── services/          # logika biznesowa
 │   │   ├── repositories/      # dostęp do bazy danych
-│   │   ├── llm/               # wywołania modeli językowych (na razie atrapa)
+│   │   ├── llm/               # wywołania modeli: RagProvider (serwis rag) albo atrapa
 │   │   ├── models/            # kolekcje MongoDB
 │   │   └── schemas/           # kształt żądań i odpowiedzi API
 │   └── tests/
+├── rag/                       # serwis RAG: wiedza ATT&CK for ICS, wyszukiwanie technik (rag/README.md)
 └── frontend/
     └── src/
         ├── pages/             # widoki podpięte pod adresy

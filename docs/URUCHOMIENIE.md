@@ -23,9 +23,11 @@
    | `JWT_SECRET` | losowy ciąg, co najmniej 32 znaki: `openssl rand -hex 32` |
    | `ADMIN_EMAIL` | e-mail pierwszego administratora |
    | `ADMIN_PASSWORD` | hasło pierwszego administratora |
-   | `AVAILABLE_MODELS` | opcjonalnie: lista modeli w formacie JSON, pierwszy jest domyślny (domyślnie `["mock-small","mock-large"]`) |
+   | `AVAILABLE_MODELS` | lista modeli w formacie JSON, pierwszy jest domyślny: `["attack-gemini","attack-search"]` (Gemini albo samo wyszukiwanie) |
 
    Plik `.env` jest w `.gitignore` i nie trafia do repozytorium.
+
+   Klucz Gemini wpisz osobno: `cp rag/.env.example rag/.env` i uzupełnij `RAG_GEMINI_API_KEY` (darmowy klucz z Google AI Studio). Bez klucza czat działa, ale pokazuje tylko wyniki wyszukiwania.
 
 3. Zbuduj i uruchom kontenery:
 
@@ -33,9 +35,11 @@
    docker compose up --build -d
    ```
 
+   Przy pierwszym starcie kontener `rag` pobiera model bge-m3 (ok. 2,2 GB) i liczy indeks technik, co trwa kilka minut; postęp: `docker compose logs -f rag`. Kolejne starty trwają ok. pół minuty.
+
    Kontenery startują po kolei: `mongo`, potem `backend` (gdy baza odpowiada), potem `frontend` (gdy backend odpowiada). Przy pierwszym starcie backend zakłada konto administratora z `.env`.
 
-4. Otwórz aplikację i zaloguj się danymi administratora. Wpisz opis komponentu i naciśnij Enter: rozmowa pojawi się w panelu bocznym, a odpowie atrapa modelu.
+4. Otwórz aplikację i zaloguj się danymi administratora. Wpisz opis komponentu i naciśnij Enter: rozmowa pojawi się w panelu bocznym, a odpowiedź pojawi się jako karty technik ATT&CK.
 
 ## Adresy
 
@@ -45,9 +49,10 @@
 | Swagger (dokumentacja API) | http://localhost:8080/api/docs |
 | Stan backendu i bazy | http://localhost:8080/api/health |
 | Backend bezpośrednio | http://localhost:8000/api/docs |
+| Serwis RAG bezpośrednio | http://localhost:8001/api/docs |
 | MongoDB (np. dla MongoDB Compass) | `mongodb://localhost:27017` |
 
-Wszystkie porty są wystawione tylko na `127.0.0.1`. Zmienisz je w `.env` (`FRONTEND_PORT`, `BACKEND_PORT`, `MONGO_PORT`).
+Wszystkie porty są wystawione tylko na `127.0.0.1`. Zmienisz je w `.env` (`FRONTEND_PORT`, `BACKEND_PORT`, `RAG_PORT`, `MONGO_PORT`).
 
 ## Logowanie w Swaggerze
 
@@ -143,3 +148,5 @@ npm run lint && npm run build
 | Testy kończą się `ServerSelectionTimeoutError` | MongoDB nie działa. Uruchom `docker compose up -d mongo`. |
 | Wysłanie promptu zwraca 422 „Nieznany model” | Nazwa modelu nie jest na liście `AVAILABLE_MODELS`. Sprawdź `GET /api/models`. |
 | Frontend pokazuje „Backend niedostępny” | Backend nie działa albo jeszcze startuje. Sprawdź `docker compose ps` i `docker compose logs backend`. |
+| Odpowiedź w czacie: „Serwis analizy MITRE ATT&CK jest chwilowo niedostępny” | Kontener `rag` jeszcze startuje (pierwszy start pobiera model) albo padł. Sprawdź `docker compose logs rag`. |
+| Karty pokazują komunikat, że Gemini nie odpowiedział | Brak klucza w `rag/.env`, limit darmowego progu albo przeciążenie Google. Pokazane są wyniki samego wyszukiwania; spróbuj za chwilę. |

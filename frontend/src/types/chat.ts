@@ -21,7 +21,8 @@ export interface Message {
   created_at: string
 }
 
-export type DisplayMessage = Pick<Message, 'id' | 'role' | 'content'>
+export type DisplayMessage = Pick<Message, 'id' | 'role' | 'content'> &
+  Partial<Pick<Message, 'analysis'>>
 
 export interface SendMessageResult {
   user_message: Message

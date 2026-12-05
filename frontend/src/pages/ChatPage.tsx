@@ -49,7 +49,9 @@ export function ChatPage() {
       )}
       <ChatComposer onSend={handleSend} disabled={chat.isSending || chat.isLoading} />
       <p className={styles.hint}>
-        Enter wysyła, Shift+Enter dodaje nową linię. Na razie odpowiada atrapa modelu.
+        {selectedModel === 'attack-search'
+          ? 'Enter wysyła, Shift+Enter nowa linia. Tryb lokalny (opis nie opuszcza serwera); każda wiadomość jest wyszukiwana osobno.'
+          : 'Enter wysyła, Shift+Enter nowa linia. Uwaga: opis trafia do zewnętrznego API Gemini — nie wklejaj poufnych danych prawdziwych instalacji.'}
       </p>
     </div>
   )

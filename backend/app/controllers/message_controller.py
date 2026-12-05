@@ -23,7 +23,7 @@ async def list_messages(
     "",
     status_code=status.HTTP_201_CREATED,
     summary="Wyślij prompt i odbierz odpowiedź modelu",
-    description="Bez `model` odpowiada model rozmowy. Na razie odpowiada atrapa modelu.",
+    description="Bez `model` odpowiada model rozmowy. Z `RAG_URL` analizuje serwis RAG.",
 )
 async def send_message(
     conversation_id: str,
