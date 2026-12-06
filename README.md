@@ -1,69 +1,37 @@
 # MitreAI
 
-Aplikacja czatu, która na podstawie opisu komponentu systemu przemysłowego (urządzenie, protokół, sposób dostępu) wskazuje pasujące techniki MITRE ATT&CK wraz z uzasadnieniem, mitygacjami i sposobami wykrywania. Docelowo odpowiedzi generuje LLM z RAG nad bazą ATT&CK.
+**MitreAI** to aplikacja czatu wspierająca analizę bezpieczeństwa systemów przemysłowych (ICS/OT). Na podstawie opisu komponentu (urządzenie, protokół, sposób dostępu), potencjalnego zagrożenia lub objawów incydentu wskazuje pasujące techniki **MITRE ATT&CK for ICS (v20.1)** wraz z uzasadnieniem, strategiami wykrywania oraz mitygacjami (m.in. ze standardami IEC 62443 i NIST).
+
+Odpowiedzi generuje dwuetapowy silnik RAG (wyszukiwanie semantyczne `BAAI/bge-m3` + wybór i uzasadnienie przez Google Gemini z walidacją względem bazy STIX) albo w pełni lokalny tryb wyszukiwania `attack-search` bez wysyłania danych poza serwer.
+
+```mermaid
+flowchart LR
+    U["Przeglądarka"] --> FE["frontend\nReact + Vite + nginx (:8080)"]
+    FE -- "/api/..." --> BE["backend\nFastAPI + Beanie (:8000)"]
+    BE --> DB[("mongo\nMongoDB 8.0 (:27017)")]
+    BE -- "POST /api/analyze" --> RAG["rag\nATT&CK 20.1 + bge-m3 + Gemini (:8001)"]
+```
 
 ## Dokumentacja
 
-| Plik | Co zawiera |
+| Dokument | Zawartość |
 |---|---|
-| [docs/URUCHOMIENIE.md](docs/URUCHOMIENIE.md) | Jak uruchomić aplikację, testy i co zrobić, gdy coś nie działa |
-| [docs/STAN_PROJEKTU.md](docs/STAN_PROJEKTU.md) | Co już działa, jak działa, znane ograniczenia, dziennik zmian |
-| [docs/PLAN_BACKEND.md](docs/PLAN_BACKEND.md) | Plan backendu: model danych, endpointy, kolejność prac |
+| [docs/URUCHOMIENIE.md](docs/URUCHOMIENIE.md) | Konfiguracja `.env` i `rag/.env`, uruchomienie w Dockerze i lokalnie, testy, ewaluacja, rozwiązywanie problemów |
+| [docs/BACKEND.md](docs/BACKEND.md) | Szczegółowa dokumentacja backendu: architektura warstwowa, model danych MongoDB, pełna referencja API, bezpieczeństwo, integracja RAG, testy |
+| [docs/RAG.md](docs/RAG.md) | Szczegółowa dokumentacja serwisu RAG: baza STIX ATT&CK 20.1, embeddingi `bge-m3`, fuzja RRF, pipeline Gemini, zabezpieczenia, ewaluacja |
+| [docs/FRONTEND.md](docs/FRONTEND.md) | Omówienie frontendu: struktura React/Vite, routing, przepływ czatu i renderowanie kart technik |
 
 ## Szybki start
 
-```bash
-cp .env.example .env
-```
+1. Skopiuj konfigurację i uzupełnij `JWT_SECRET` (`openssl rand -hex 32`), `ADMIN_EMAIL`, `ADMIN_PASSWORD` oraz (opcjonalnie dla Gemini) klucz w `rag/.env`:
+   ```bash
+   cp .env.example .env
+   cp rag/.env.example rag/.env
+   ```
+2. Uruchom kontenery:
+   ```bash
+   docker compose up --build -d
+   ```
+3. Otwórz aplikację pod **http://localhost:8080** (Swagger API: **http://localhost:8080/api/docs**).
 
-Uzupełnij w `.env` pola `JWT_SECRET` (`openssl rand -hex 32`), `ADMIN_EMAIL` i `ADMIN_PASSWORD`, potem:
-
-```bash
-docker compose up --build -d
-```
-
-Aplikacja: http://localhost:8080, Swagger: http://localhost:8080/api/docs. Szczegóły w [docs/URUCHOMIENIE.md](docs/URUCHOMIENIE.md).
-
-## Architektura
-
-| Kontener | Technologia | Port |
-|---|---|---|
-| `frontend` | React + Vite, serwowany przez nginx, który przekazuje `/api` do backendu | 8080 |
-| `backend` | FastAPI, Python 3.13, uv, Beanie | 8000 |
-| `rag` | FastAPI, wiedza MITRE ATT&CK for ICS, wyszukiwanie (bge-m3, CPU) i Gemini; opis w [rag/README.md](rag/README.md) | 8001 |
-| `mongo` | MongoDB 8.0 | 27017 |
-
-Odpowiedź w czacie: frontend → backend → `rag` (`POST /api/analyze`) → wyszukiwanie technik + Gemini → backend zapisuje odpowiedź z wynikiem w polu `analysis` → frontend rysuje karty technik.
-
-## Struktura repozytorium
-
-```
-MitreAI/
-├── docker-compose.yml
-├── .env.example               # wzór konfiguracji, bez sekretów
-├── docs/                      # dokumentacja projektu
-├── backend/
-│   ├── app/
-│   │   ├── main.py            # tworzenie aplikacji, start i zamknięcie połączenia z bazą
-│   │   ├── dependencies.py    # łączenie warstw przez Depends, bieżący użytkownik
-│   │   ├── core/              # konfiguracja, baza, hasła i JWT, błędy aplikacji
-│   │   ├── controllers/       # endpointy HTTP
-│   │   ├── services/          # logika biznesowa
-│   │   ├── repositories/      # dostęp do bazy danych
-│   │   ├── llm/               # wywołania modeli: RagProvider (serwis rag) albo atrapa
-│   │   ├── models/            # kolekcje MongoDB
-│   │   └── schemas/           # kształt żądań i odpowiedzi API
-│   └── tests/
-├── rag/                       # serwis RAG: wiedza ATT&CK for ICS, wyszukiwanie technik (rag/README.md)
-└── frontend/
-    └── src/
-        ├── pages/             # widoki podpięte pod adresy
-        ├── components/        # komponenty wielokrotnego użytku (ui, layout, auth, chat, conversations, system)
-        ├── context/           # stan wspólny: zalogowany użytkownik, lista rozmów
-        ├── hooks/             # useAuth, useConversations, useChat, useModels, useBackendHealth
-        ├── api/               # komunikacja z backendem
-        ├── types/             # typy odpowiedzi API
-        └── styles/            # style globalne
-```
-
-Jak działają warstwy i logowanie: [docs/STAN_PROJEKTU.md](docs/STAN_PROJEKTU.md#jak-to-działa).
+Szczegółowa instrukcja uruchomienia i pierwszego startu (pobieranie modelu `bge-m3`) znajduje się w [docs/URUCHOMIENIE.md](docs/URUCHOMIENIE.md).

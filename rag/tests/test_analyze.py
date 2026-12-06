@@ -14,6 +14,7 @@ from app.llm.prompt import (
     MAX_DESCRIPTION_CHARS,
     build_expand_prompt,
     build_prompt,
+    detect_language,
     expand_schema,
     response_schema,
 )
@@ -348,33 +349,46 @@ def test_history_is_forwarded_to_expand_and_select(kb: KnowledgeBase) -> None:
     assert llm.history_calls[0][0].content == "Mam sterownik PLC Siemens S7-1500."
 
 
-def test_gemini_normalizes_language_field() -> None:
+def test_detect_language_pl_vs_en_and_other() -> None:
+    assert detect_language("Sterownik Siemens S7-1500 z włączonym serwerem WWW.") == "pl"
+    assert detect_language("Atakujacy podmienil program w sterowniku PLC.") == "pl"
+    assert (
+        detect_language(
+            "In January, during a severe frost, several hundred blocks in Lviv lost heating."
+        )
+        == "en"
+    )
+    assert (
+        detect_language("Un operario observó a través de TeamViewer cómo el cursor se movía solo.")
+        == "en"
+    )
+    assert detect_language("Ein Angreifer änderte die SPS-Parameter über das Netzwerk.") == "en"
+
+
+def test_gemini_sets_deterministic_language_from_input() -> None:
     client, _ = gemini_with(
         [
-            ok_response(
-                {
-                    "language": "English",
-                    "summary": "S.",
-                    "selected": [{"id": "T0843", "reason": "R."}],
-                }
-            ),
-            ok_response(
-                {
-                    "language": "Spanish",
-                    "summary": "S.",
-                    "selected": [{"id": "T0843", "reason": "R."}],
-                }
-            ),
+            ok_response({"summary": "S.", "selected": [{"id": "T0843", "reason": "R."}]}),
+            ok_response({"summary": "S.", "selected": [{"id": "T0843", "reason": "R."}]}),
         ]
     )
-    assert client.select("desc", "threat", CANDIDATES).language == "en"
-    assert client.select("desc", "threat", CANDIDATES).language == "en"
+    assert (
+        client.select(
+            "An attacker modified controller parameters over Modbus.", "threat", CANDIDATES
+        ).language
+        == "en"
+    )
+    assert (
+        client.select(
+            "Un operario observó cómo el cursor se movía solo.", "incident", CANDIDATES
+        ).language
+        == "en"
+    )
 
     expand_client, _ = gemini_with(
         [
             ok_response(
                 {
-                    "language": "Polish",
                     "interpretation": "Opis.",
                     "input_type": "threat",
                     "assets": [],
@@ -383,10 +397,10 @@ def test_gemini_normalizes_language_field() -> None:
             )
         ]
     )
-    assert expand_client.expand("opis", [PLC]).language == "pl"
+    assert expand_client.expand("Sterownik PLC w sieci zakładu.", [PLC]).language == "pl"
 
 
-def test_search_only_guesses_language_for_response(kb: KnowledgeBase) -> None:
+def test_search_only_sets_language_for_response(kb: KnowledgeBase) -> None:
     services = build_services(kb, HashingEmbedder(), index_dir=None, llm=None)
     en_res = services.analyze.analyze(
         AnalyzeRequest(text="An attacker moved the cursor on the HMI over the network.")

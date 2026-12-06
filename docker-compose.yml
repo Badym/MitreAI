@@ -15,7 +15,7 @@ services:
       retries: 5
       start_period: 20s
 
-  # Serwis RAG: wiedza ATT&CK for ICS, wyszukiwanie (bge-m3) i warstwa LLM (Gemini). Opis: rag/README.md
+  # Serwis RAG: wiedza ATT&CK for ICS, wyszukiwanie (bge-m3) i warstwa LLM (Gemini). Opis: docs/RAG.md
   rag:
     build: ./rag
     restart: unless-stopped

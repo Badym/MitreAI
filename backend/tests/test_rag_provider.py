@@ -120,3 +120,23 @@ def test_reply_text_without_techniques_and_with_fallback_message() -> None:
 def test_reply_text_starts_with_interpretation_when_present() -> None:
     text = reply_text({**ANALYSIS, "query": {"interpretation": "Atak na sterownik."}})
     assert text.splitlines()[0] == "Jak zrozumiano opis: Atak na sterownik."
+
+
+def test_reply_text_uses_english_labels_for_english_analysis() -> None:
+    text = reply_text(
+        {
+            **ANALYSIS,
+            "language": "en",
+            "query": {"interpretation": "Attack on HMI."},
+            "llm": {**ANALYSIS["llm"], "summary": "Remote HMI manipulation."},
+            "techniques": [
+                {"id": "T0831", "name": "Manipulation of Control", "reason": "Raised dosing."}
+            ],
+        }
+    )
+    assert text.splitlines() == [
+        "How the description was understood: Attack on HMI.",
+        "Remote HMI manipulation.",
+        "Matching MITRE ATT&CK for ICS techniques:",
+        "- T0831 Manipulation of Control: Raised dosing.",
+    ]

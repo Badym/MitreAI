@@ -44,6 +44,7 @@ from app.analyze.schemas import AnalyzeRequest
 from app.analyze.service import FALLBACK_TOP
 from app.core.config import get_settings
 from app.llm.base import LLMError, LLMResult, QueryExpansion, Selection
+from app.llm.prompt import prompt_fingerprint
 from app.search.schemas import InputType
 from app.services import build_services_from_settings
 
@@ -90,19 +91,26 @@ class CachedLLM:
         return self.cache[key]
 
     def expand(self, text, asset_names, history=None) -> QueryExpansion:
-        raw = ["expand", self.model, text, asset_names]
+        raw = ["expand", self.model, prompt_fingerprint(), text, asset_names]
         return QueryExpansion(
             **self._cached(raw, lambda: self.llm.expand(text, asset_names, history))
         )
 
     def select(self, text, input_type, candidates, history=None) -> LLMResult:
-        # klucz jak przed dodaniem expand, żeby stare odpowiedzi z cache dalej działały
-        raw = [self.model, text, input_type, [c.id for c in candidates]]
+        raw = [
+            "select",
+            self.model,
+            prompt_fingerprint(),
+            text,
+            input_type,
+            [c.id for c in candidates],
+        ]
         stored = self._cached(raw, lambda: self.llm.select(text, input_type, candidates, history))
         return LLMResult(
             selections=[Selection(**s) for s in stored["selections"]],
             summary=stored["summary"],
             model=stored["model"],
+            language=stored.get("language"),
             tokens_in=stored["tokens_in"],
             tokens_out=stored["tokens_out"],
         )

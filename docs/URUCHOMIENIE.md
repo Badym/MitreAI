@@ -1,157 +1,227 @@
 # Jak uruchomić MitreAI
 
-## Wymagania
+Ten dokument opisuje konfigurację środowiska, uruchamianie całości w Dockerze, pracę deweloperską lokalnie, testy automatyczne, ewaluację RAG oraz rozwiązywanie najczęstszych problemów.
 
-| Do czego | Co zainstalować |
+---
+
+## 1. Wymagania
+
+| Scenariusz | Wymagane narzędzia |
 |---|---|
-| Uruchomienie całości | Docker Desktop (z włączonym silnikiem) |
-| Praca nad backendem bez Dockera | [uv](https://docs.astral.sh/uv/) (sam pobierze Pythona 3.13) |
-| Praca nad frontendem bez Dockera | Node.js 24 i npm |
+| Uruchomienie całej aplikacji (zalecane) | **Docker Desktop** (z uruchomionym silnikiem) |
+| Praca nad backendem lub RAG bez Dockera | **[uv](https://docs.astral.sh/uv/)** (sam zarządza Pythonem 3.13) |
+| Praca nad frontendem bez Dockera | **Node.js 24** i **npm** |
+| Analiza z wykorzystaniem Gemini (opcjonalnie) | Darmowy klucz API z [Google AI Studio](https://aistudio.google.com) |
 
-## Pierwsze uruchomienie
+---
 
-1. Skopiuj wzór konfiguracji:
+## 2. Konfiguracja plików `.env`
 
-   ```bash
-   cp .env.example .env
-   ```
+Pliki `.env` oraz `rag/.env` są w `.gitignore` i nie trafiają do repozytorium.
 
-2. Uzupełnij w `.env`:
+### Krok 1: Główny plik `.env` (backend, porty, konta)
 
-   | Zmienna | Co wpisać |
-   |---|---|
-   | `JWT_SECRET` | losowy ciąg, co najmniej 32 znaki: `openssl rand -hex 32` |
-   | `ADMIN_EMAIL` | e-mail pierwszego administratora |
-   | `ADMIN_PASSWORD` | hasło pierwszego administratora |
-   | `REGISTRATION_ENABLED` | `true` (każdy może założyć konto na `/register`) albo `false` (konta zakłada tylko admin) |
-   | `AVAILABLE_MODELS` | lista modeli w formacie JSON, pierwszy jest domyślny: `["attack-gemini","attack-search"]` (Gemini albo samo wyszukiwanie) |
-   | `LLM_HISTORY_LIMIT` | opcjonalnie: ile ostatnich wiadomości rozmowy (razem z nowym promptem) backend przekazuje dostawcy modelu, domyślnie 20. Serwis RAG i tak bierze z nich najwyżej 6 wcześniejszych, a `attack-search` żadnej |
+Skopiuj wzór konfiguracji:
 
-   Plik `.env` jest w `.gitignore` i nie trafia do repozytorium.
-
-   Klucz Gemini wpisz osobno: `cp rag/.env.example rag/.env` i uzupełnij `RAG_GEMINI_API_KEY` (darmowy klucz z Google AI Studio). Bez klucza czat działa, ale pokazuje tylko wyniki wyszukiwania.
-
-3. Zbuduj i uruchom kontenery:
-
-   ```bash
-   docker compose up --build -d
-   ```
-
-   Przy pierwszym starcie kontener `rag` pobiera model bge-m3 (ok. 2,2 GB) i liczy indeks technik, co trwa kilka minut; postęp: `docker compose logs -f rag`. Kolejne starty trwają ok. pół minuty.
-
-   Kontenery startują po kolei: `mongo`, potem `backend` (gdy baza odpowiada), potem `frontend` (gdy backend odpowiada). Przy pierwszym starcie backend zakłada konto administratora z `.env`.
-
-4. Otwórz aplikację i zaloguj się danymi administratora albo załóż własne konto przez „Zarejestruj się” na ekranie logowania. Wpisz opis komponentu i naciśnij Enter: rozmowa pojawi się w panelu bocznym, a odpowiedź pojawi się jako karty technik ATT&CK.
-
-## Adresy
-
-| Co | Adres |
-|---|---|
-| Aplikacja | http://localhost:8080 |
-| Swagger (dokumentacja API) | http://localhost:8080/api/docs |
-| Stan backendu i bazy | http://localhost:8080/api/health |
-| Backend bezpośrednio | http://localhost:8000/api/docs |
-| Serwis RAG bezpośrednio | http://localhost:8001/api/docs |
-| MongoDB (np. dla MongoDB Compass) | `mongodb://localhost:27017` |
-
-Wszystkie porty są wystawione tylko na `127.0.0.1`. Zmienisz je w `.env` (`FRONTEND_PORT`, `BACKEND_PORT`, `RAG_PORT`, `MONGO_PORT`).
-
-## Logowanie w Swaggerze
-
-1. Otwórz http://localhost:8080/api/docs i kliknij **Authorize**.
-2. W polu `username` wpisz e-mail, w `password` hasło, potem **Authorize**.
-3. Od teraz Swagger dołącza token do każdego żądania. Token jest ważny 60 minut (`JWT_EXPIRE_MINUTES`).
-
-## Szybki test API w Swaggerze
-
-1. `POST /api/auth/register`: załóż konto, np. `{"email": "jan@example.com", "password": "haslo-jana-123", "display_name": "Jan"}`. Bez logowania, odpowiedź zawiera od razu token.
-2. Kliknij **Authorize** i zaloguj się jako `jan@example.com` (Swagger nie bierze tokenu z odpowiedzi rejestracji automatycznie).
-3. Konto może też założyć administrator przez `POST /api/users` (po zalogowaniu jako admin).
-4. `POST /api/conversations` z pustym `{}`: zapamiętaj `id` z odpowiedzi.
-5. `POST /api/conversations/{conversation_id}/messages`: wpisz `id`, w `content` dowolny opis komponentu, `model` zostaw pusty albo wpisz `attack-search` (samo wyszukiwanie, bez Gemini).
-6. W odpowiedzi `assistant_message.content` to tekstowa lista technik, `assistant_message.analysis` cały wynik serwisu RAG, a `conversation.title` to początek Twojego promptu. Bez serwisu RAG (backend uruchomiony bez Dockera) odpowiada atrapa: „Odpowiedź z modelu …”.
-7. `GET /api/conversations` pokazuje rozmowę na górze listy.
-
-## Codzienna praca z Dockerem
-
-| Cel | Polecenie |
-|---|---|
-| Uruchomienie | `docker compose up -d` |
-| Przebudowa po zmianach w kodzie | `docker compose up --build -d` |
-| Stan kontenerów | `docker compose ps` |
-| Logi backendu na żywo | `docker compose logs -f backend` |
-| Zatrzymanie (dane zostają) | `docker compose down` |
-| Zatrzymanie i usunięcie danych bazy | `docker compose down -v` |
-
-Po `docker compose down -v` baza jest pusta, a backend przy kolejnym starcie znowu zakłada administratora z `.env`.
-
-## Praca z przeładowaniem kodu (bez przebudowy obrazów)
-
-Baza zostaje w Dockerze, a backend i frontend działają lokalnie i same przeładowują się po każdej zmianie w kodzie. Jeśli kontenery `backend` i `frontend` działają, najpierw je zatrzymaj, żeby zwolnić porty:
-
-```bash
-docker compose stop backend frontend
+```powershell
+# Windows (PowerShell)
+Copy-Item .env.example .env
 ```
 
 ```bash
+# Linux / macOS
+cp .env.example .env
+```
+
+Uzupełnij w `.env`:
+
+| Zmienna | Przykład / wymaganie | Opis |
+|---|---|---|
+| `JWT_SECRET` | `openssl rand -hex 32` | Losowy ciąg, **minimum 32 znaki** |
+| `ADMIN_EMAIL` | `admin@example.com` | E-mail pierwszego konta administratora (bez cudzysłowów) |
+| `ADMIN_PASSWORD` | `silne-haslo-admina` | Hasło pierwszego administratora (min. 8 znaków) |
+| `REGISTRATION_ENABLED` | `true` | `true` = otwarta rejestracja na `/register`; `false` = konta zakłada tylko admin |
+| `AVAILABLE_MODELS` | `["attack-gemini","attack-search"]` | Lista modeli JSON w czacie (pierwszy jest domyślny) |
+| `LLM_HISTORY_LIMIT` | `20` | Ile ostatnich wiadomości backend przekazuje dostawcy (RAG używa max 6 wcześniejszych w trybie LLM) |
+| `FRONTEND_PORT` / `BACKEND_PORT` / `RAG_PORT` / `MONGO_PORT` | `8080` / `8000` / `8001` / `27017` | Porty wystawione wyłącznie na `127.0.0.1` |
+
+### Krok 2: Plik `rag/.env` (klucz Gemini — opcjonalny, ale zalecany)
+
+Skopiuj wzór konfiguracji serwisu RAG:
+
+```powershell
+# Windows (PowerShell)
+Copy-Item rag\.env.example rag\.env
+```
+
+```bash
+# Linux / macOS
+cp rag/.env.example rag/.env
+```
+
+Wpisz swój klucz w `rag/.env`:
+
+```env
+RAG_GEMINI_API_KEY=twoj-klucz-z-google-ai-studio
+RAG_GEMINI_MODEL=gemini-3.5-flash-lite
+```
+
+> Bez pliku `rag/.env` lub bez klucza `RAG_GEMINI_API_KEY` aplikacja nadal się uruchomi, ale czat będzie zwracał wyłącznie wyniki wyszukiwania wektorowego (`bge-m3`) bez uzasadnień Gemini.
+
+---
+
+## 3. Uruchomienie w Dockerze (zalecane)
+
+Zbuduj obrazy i uruchom wszystkie 4 kontenery (`mongo`, `rag`, `backend`, `frontend`):
+
+```bash
+docker compose up --build -d
+```
+
+### Co dzieje się przy pierwszym starcie
+1. `mongo` uruchamia bazę danych (dane w wolumenie `mongo-data`).
+2. `backend` łączy się z MongoDB, zakłada indeksy i tworzy konto administratora z `.env`, po czym uruchamia `frontend`.
+3. `rag` pobiera przy pierwszym starcie model embeddingów `BAAI/bge-m3` (~2,2 GB do wolumenu `rag-models`) i liczy indeks wektorowy technik oraz assetów na CPU (do wolumenu `rag-index`). **Pierwszy start trwa kilka minut** — kolejne starty wczytują model i indeks z dysku w ~25–30 s.
+
+Postęp uruchamiania serwisu RAG podejrzysz poleceniem:
+
+```bash
+docker compose logs -f rag
+```
+
+Stan wszystkich kontenerów sprawdzisz przez:
+
+```bash
+docker compose ps
+```
+
+### Adresy uruchomionej aplikacji
+
+| Usługa | Adres |
+|---|---|
+| Aplikacja (czat) | http://localhost:8080 |
+| Swagger API backendu (przez nginx) | http://localhost:8080/api/docs |
+| Healthcheck całości (baza + RAG) | http://localhost:8080/api/health |
+| Backend bezpośrednio | http://localhost:8000/api/docs |
+| Serwis RAG bezpośrednio (Swagger) | http://localhost:8001/api/docs |
+| MongoDB (np. MongoDB Compass) | `mongodb://localhost:27017` |
+
+### Przydatne komendy Dockera
+
+| Zadanie | Polecenie |
+|---|---|
+| Start (bez przebudowy) | `docker compose up -d` |
+| Przebudowa wszystkiego po zmianach | `docker compose up --build -d` |
+| Przebudowa wybranych kontenerów (szybsza) | `docker compose up --build -d frontend rag` |
+| Logi na żywo | `docker compose logs -f backend` (lub `rag`) |
+| Zatrzymanie (dane i model `bge-m3` zostają) | `docker compose down` |
+| Zatrzymanie i usunięcie **wszystkich** wolumenów | `docker compose down -v` *(uwaga: usuwa też pobrany model `rag-models`!)* |
+
+---
+
+## 4. Uruchomienie lokalne bez Dockera (tryb deweloperski)
+
+Tryb z automatycznym przeładowywaniem kodu (hot-reload). MongoDB zostaje w Dockerze, a serwisy uruchamiasz lokalnie. Jeśli kontenery `frontend`, `backend` lub `rag` działają, najpierw je zatrzymaj:
+
+```bash
+docker compose stop frontend backend rag
 docker compose up -d mongo
 ```
 
-Backend, w katalogu `backend/` (czyta konfigurację z głównego `.env`):
+1. **Serwis RAG** (w katalogu `rag/`):
+   ```bash
+   cd rag
+   uv sync
+   uv run python -m app.attack.source           # pobiera ics-attack-20.1.json i sprawdza SHA-256
+   uv run uvicorn app.main:app --port 8001 --reload
+   ```
+   *(Gdy model `bge-m3` jest już w lokalnym cache Hugging Face, ustawienie `HF_HUB_OFFLINE=1` przyspiesza start.)*
+
+2. **Backend** (w katalogu `backend/` — odkomentuj `RAG_URL=http://localhost:8001` w głównym `.env`, inaczej backend odpowie atrapą `MockProvider`):
+   ```bash
+   cd backend
+   uv sync
+   uv run uvicorn app.main:app --port 8000 --reload
+   ```
+
+3. **Frontend** (w katalogu `frontend/`):
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+   Aplikacja uruchomi się pod http://localhost:5173 (Vite przekazuje `/api` na `localhost:8000`).
+
+---
+
+## 5. Szybki test API w Swaggerze
+
+1. Otwórz http://localhost:8080/api/docs i kliknij **Authorize**.
+2. W polu `username` wpisz e-mail (np. `ADMIN_EMAIL` z `.env`), w `password` hasło i zatwierdź.
+3. Wywołaj `POST /api/conversations` z `{}` i skopiuj `id` z odpowiedzi.
+4. Wywołaj `POST /api/conversations/{conversation_id}/messages`, wpisując w `content` opis komponentu lub incydentu (opcjonalnie `model`: `attack-gemini` lub `attack-search`).
+5. W odpowiedzi dostaniesz `assistant_message.content` (tekst), `assistant_message.analysis` (pełny wynik RAG z technikami, detekcjami i mitygacjami) oraz zaktualizowaną rozmowę z wygenerowanym tytułem.
+
+---
+
+## 6. Testy, lintery i ewaluacja jakości
+
+### Backend (84 testy — wymaga działającego MongoDB: `docker compose up -d mongo`)
+Testy korzystają z osobnej bazy `mitreai_test` czyszczonej po każdym teście i atrapy LLM (`FakeLLMProvider`):
 
 ```bash
-uv sync
-```
-
-```bash
-uv run uvicorn app.main:app --reload
-```
-
-Frontend, w katalogu `frontend/`:
-
-```bash
-npm install
-```
-
-```bash
-npm run dev
-```
-
-Aplikacja jest wtedy pod http://localhost:5173. Vite przekazuje `/api` do backendu na porcie 8000.
-
-## Testy i sprawdzanie kodu
-
-Backend, w katalogu `backend/`. Testy logowania korzystają z prawdziwego MongoDB, więc baza musi działać (`docker compose up -d mongo`). Testy używają osobnej bazy `mitreai_test` i czyszczą ją po każdym teście, więc nie ruszają Twoich danych.
-
-```bash
+cd backend
 uv run pytest
+uv run ruff check .
+uv run ruff format --check .
 ```
+
+### Serwis RAG (59 testów jednostkowych + 5 na pełnym pliku STIX)
+Żaden test nie łączy się z internetem:
 
 ```bash
-uv run ruff check . && uv run ruff format --check .
+cd rag
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
 ```
 
-Frontend, w katalogu `frontend/`:
+Dodatkowe narzędzia w `rag/`:
 
 ```bash
-npm run lint && npm run build
+# Lista modeli Gemini dostępnych dla klucza z rag/.env
+uv run python -m app.llm.gemini
+
+# Ewaluacja samego wyszukiwania (92 zapytania, bez API Google)
+uv run python -m scripts.evaluate eval/eval_queries.jsonl
+
+# Ewaluacja end-to-end z Gemini (3 warianty, z cache w data/llm_eval_cache.jsonl)
+uv run python -m scripts.evaluate_llm eval/real_incidents.jsonl --auto --details
 ```
 
-## Gdy coś nie działa
+### Frontend
+
+```bash
+cd frontend
+npm run lint
+npm run build
+```
+
+---
+
+## 7. Rozwiązywanie problemów
 
 | Objaw | Przyczyna i rozwiązanie |
 |---|---|
-| `failed to connect to the docker API` | Silnik Dockera nie działa. Uruchom Docker Desktop i poczekaj, aż pokaże „Engine running”. |
-| `env file .env not found` | Brak pliku `.env`. Zrób krok 1 i 2 z „Pierwszego uruchomienia”. |
-| Backend nie wstaje, w `docker compose logs backend` jest błąd o `jwt_secret` | `JWT_SECRET` jest pusty albo krótszy niż 32 znaki. |
-| W logach backendu: „Brak konta administratora” | W bazie nie ma admina, a `ADMIN_EMAIL` lub `ADMIN_PASSWORD` jest pusty. Uzupełnij `.env` i zrestartuj backend: `docker compose restart backend`. |
-| Hasło administratora z `.env` nie działa | Admin dostaje hasło z `.env` tylko przy pierwszym starcie. Późniejsza zmiana `.env` nie zmienia hasła w bazie. Żeby założyć admina od nowa: `docker compose down -v` (usuwa wszystkie dane), potem `docker compose up -d`. |
-| `port is already allocated` | Port jest zajęty przez inny program. Zmień `FRONTEND_PORT`, `BACKEND_PORT`, `MONGO_PORT` lub `RAG_PORT` w `.env` (np. `RAG_PORT=8002`, gdy 8001 zajmuje inny projekt). |
-| Testy kończą się `ServerSelectionTimeoutError` | MongoDB nie działa. Uruchom `docker compose up -d mongo`. |
-| Wysłanie promptu zwraca 422 „Nieznany model” | Nazwa modelu nie jest na liście `AVAILABLE_MODELS`. Sprawdź `GET /api/models`. |
-| Strona `/register` pokazuje „Rejestracja jest wyłączona” | W `.env` jest `REGISTRATION_ENABLED=false`. Ustaw `true` i zrestartuj backend: `docker compose up -d backend`. |
-| Docker Desktop od razu się zamyka z błędem o pliku `dockerInference` | Po poprzedniej sesji został zablokowany plik gniazda. Zamknij Docker Desktop, przemianuj katalog `%LOCALAPPDATA%\Docker\run` (np. na `run.stary`) i uruchom Dockera ponownie; założy nowy katalog. |
-| Frontend pokazuje „Backend niedostępny” | Backend nie działa albo jeszcze startuje. Sprawdź `docker compose ps` i `docker compose logs backend`. |
-| Odpowiedź w czacie: „Serwis analizy MITRE ATT&CK jest chwilowo niedostępny” | Kontener `rag` jeszcze startuje (pierwszy start pobiera model) albo padł. Sprawdź `docker compose logs rag`. |
-| Wysłanie promptu kończy się komunikatem „Model nie odpowiada. Spróbuj ponownie za chwilę.” (HTTP 502) | Dostawca modelu rzucił nieprzewidziany wyjątek. Szczegóły są w `docker compose logs backend`. Wiadomość nie została zapisana, tekst wraca do pola i można go wysłać ponownie. |
-| Karty pokazują komunikat, że Gemini nie odpowiedział | Brak klucza w `rag/.env`, limit darmowego progu albo przeciążenie Google. Pokazane są wyniki samego wyszukiwania; spróbuj za chwilę. |
+| `failed to connect to the docker API` | Docker Desktop nie działa — uruchom go i poczekaj na „Engine running”. |
+| `env file .env not found` | Brak pliku `.env` w katalogu głównym — skopiuj `.env.example` i uzupełnij sekrety. |
+| Backend nie wstaje, błąd o `jwt_secret` | `JWT_SECRET` w `.env` jest pusty lub krótszy niż 32 znaki. |
+| W logach backendu: „Brak aktywnego administratora” | Uzupełnij `ADMIN_EMAIL` i `ADMIN_PASSWORD` w `.env`, a następnie uruchom `docker compose restart backend`. |
+| Zmiana `ADMIN_PASSWORD` w `.env` nie działa | Konto admina powstaje tylko przy pierwszym starcie na pustej bazie. Hasło istniejącego konta można zmienić przez `PATCH /api/users/{id}` albo wyczyścić bazę. |
+| `port is already allocated` | Port zajęty przez inną aplikację — zmień odpowiedni port (`FRONTEND_PORT`, `BACKEND_PORT`, `RAG_PORT`, `MONGO_PORT`) w `.env`. |
+| Czat pokazuje stare modele `mock-small` / `mock-large` | Zaktualizuj w `.env` zmienną `AVAILABLE_MODELS=["attack-gemini","attack-search"]` i zrestartuj backend (`docker compose up -d backend`). |
+| Odpowiedź: „Serwis analizy MITRE ATT&CK jest chwilowo niedostępny” | Kontener `rag` jeszcze się uruchamia (pierwszy start pobiera `bge-m3`) lub nie odpowiada — sprawdź `docker compose logs rag`. |
+| Komunikat, że model językowy nie odpowiada / nie jest skonfigurowany | Brak `RAG_GEMINI_API_KEY` w `rag/.env`, zła nazwa `RAG_GEMINI_MODEL`, limit darmowego progu albo chwilowe `503` Google. System automatycznie pokazuje wyniki wyszukiwania `bge-m3`. |
+| Testy backendu kończą się `ServerSelectionTimeoutError` | MongoDB nie działa — uruchom `docker compose up -d mongo`. |
+| Strona `/register` pokazuje „Rejestracja jest wyłączona” | W `.env` ustawiono `REGISTRATION_ENABLED=false`. Zmień na `true` i wykonaj `docker compose up -d backend`. |
+| Docker Desktop zamyka się z błędem `dockerInference` (Windows) | Zamknij Docker Desktop, zmień nazwę katalogu `%LOCALAPPDATA%\Docker\run` (np. na `run.old`) i uruchom ponownie. |

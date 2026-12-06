@@ -42,10 +42,10 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_s: float = 60.0
     # Ilu kandydatów z wyszukiwania dostaje LLM. 20, a nie 10, bo przy opisach objawów
-    # właściwe techniki bywają na miejscach 9-14 (rag/README.md, znane ograniczenia).
+    # właściwe techniki bywają na miejscach 9-14 (docs/RAG.md).
     llm_candidates: int = 20
     # Krok 1 przed wyszukiwaniem: Gemini przeformułowuje opis (app/llm/prompt.py, EXPAND_*).
-    # Drugie zapytanie do API na każdą wiadomość; false = jak w etapie 4.
+    # Drugie zapytanie do API na każdą wiadomość; false = wyszukiwanie po samym opisie.
     query_expansion: bool = True
 
     @property

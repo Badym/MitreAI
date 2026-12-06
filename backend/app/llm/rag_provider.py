@@ -2,8 +2,9 @@
 
 Serwis RAG wyszukuje techniki MITRE ATT&CK for ICS pasujące do opisu, a model językowy
 (Gemini) wybiera z nich pasujące i je uzasadnia. Tu tylko:
-- bierzemy ostatnią wiadomość użytkownika (każdy opis analizujemy osobno),
-- wybieramy tryb na podstawie modelu z czatu: SEARCH_ONLY_MODEL = samo wyszukiwanie,
+- wysyłamy ostatnią wiadomość użytkownika oraz (w trybie LLM) do 6 wcześniejszych wiadomości
+  rozmowy jako kontekst (z pominięciem komunikatów o niedostępności),
+- wybieramy tryb na podstawie modelu z czatu: SEARCH_ONLY_MODEL = samo wyszukiwanie bez historii,
   każdy inny = wyszukiwanie + LLM,
 - z wyniku robimy tekst odpowiedzi (content) i zapisujemy cały wynik w `analysis`,
   z którego frontend rysuje karty technik.
@@ -76,20 +77,30 @@ class RagProvider:
 
 def reply_text(analysis: dict[str, Any]) -> str:
     """Odpowiedź jako zwykły tekst: zapis w historii i podgląd tam, gdzie nie ma kart."""
+    is_english = bool(analysis.get("language")) and analysis.get("language") != "pl"
     llm = analysis.get("llm", {})
     techniques = analysis.get("techniques", [])
     lines = []
     query = analysis.get("query") or {}
     if query.get("interpretation"):
-        lines.append(f"Jak zrozumiano opis: {query['interpretation']}")
+        prefix = "How the description was understood" if is_english else "Jak zrozumiano opis"
+        lines.append(f"{prefix}: {query['interpretation']}")
     if llm.get("summary"):
         lines.append(llm["summary"])
     if llm.get("message"):
         lines.append(llm["message"])
     if not techniques:
-        lines.append("Nie znaleziono technik MITRE ATT&CK for ICS pasujących do opisu.")
+        lines.append(
+            "No matching MITRE ATT&CK for ICS techniques found."
+            if is_english
+            else "Nie znaleziono technik MITRE ATT&CK for ICS pasujących do opisu."
+        )
     else:
-        lines.append("Pasujące techniki MITRE ATT&CK for ICS:")
+        lines.append(
+            "Matching MITRE ATT&CK for ICS techniques:"
+            if is_english
+            else "Pasujące techniki MITRE ATT&CK for ICS:"
+        )
         for technique in techniques:
             line = f"- {technique['id']} {technique['name']}"
             if technique.get("reason"):
