@@ -78,6 +78,7 @@ class AnalyzedTechnique(BaseModel):
 class AnalyzeResponse(BaseModel):
     input_type: InputType
     attack_version: str
+    language: str | None = None  # wykryty język opisu, np. "pl" albo "en"
     assets: list[AssetHit]
     llm: LLMInfo
     query: QueryInfo | None = None  # None: szukano tylko po oryginalnym opisie

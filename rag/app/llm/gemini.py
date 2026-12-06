@@ -43,6 +43,17 @@ def list_text_models(client: genai.Client) -> list[str]:
     )
 
 
+def _normalize_language(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().lower()
+    if not normalized:
+        return None
+    if normalized.startswith(("pl", "pol")):
+        return "pl"
+    return "en"
+
+
 class GeminiClient:
     def __init__(self, client: genai.Client, model: str, retries: int = 2) -> None:
         self._client = client
@@ -76,6 +87,7 @@ class GeminiClient:
                 input_type=data["input_type"],
                 assets=assets,
                 queries=queries,
+                language=_normalize_language(data.get("language")),
             )
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise LLMError(f"Gemini zwrócił odpowiedź w złym formacie: {error}") from error
@@ -118,6 +130,7 @@ class GeminiClient:
             selections=selections,
             summary=summary,
             model=self._model,
+            language=_normalize_language(data.get("language")),
             tokens_in=usage.prompt_token_count if usage else None,
             tokens_out=usage.candidates_token_count if usage else None,
         )

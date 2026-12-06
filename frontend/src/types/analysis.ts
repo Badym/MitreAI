@@ -47,6 +47,7 @@ export type LlmStatus = 'ok' | 'disabled' | 'error'
 export interface Analysis {
   input_type: string
   attack_version: string
+  language?: string | null
   assets: AssetHit[]
   llm: {
     status: LlmStatus

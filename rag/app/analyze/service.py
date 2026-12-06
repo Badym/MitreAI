@@ -13,6 +13,7 @@ tylko krok 1, szukamy po samym opisie, jak bez wzbogacenia.
 """
 
 import logging
+import re
 
 from app.analyze.schemas import (
     AnalyzedDetection,
@@ -34,6 +35,77 @@ logger = logging.getLogger(__name__)
 
 FALLBACK_TOP = 5  # ile wyników wyszukiwania pokazać, gdy LLM nie działa
 MAX_MITIGATIONS = 5
+
+# Znaki wyłącznie polskie (bez 'ó', które występuje też m.in. w hiszpańskim).
+_POLISH_CHARS = frozenset("ąćęłńśźżĄĆĘŁŃŚŹŻ")
+_NON_POLISH_CHARS = frozenset("áéíúñüäößçàèìòùâêîôûÁÉÍÚÑÜÄÖÇÀÈÌÒÙÂÊÎÔÛ")
+_POLISH_WORDS = frozenset(
+    {
+        "i",
+        "w",
+        "na",
+        "do",
+        "z",
+        "się",
+        "nie",
+        "jest",
+        "przez",
+        "dla",
+        "lub",
+        "albo",
+        "który",
+        "która",
+        "które",
+        "oraz",
+        "jak",
+        "co",
+        "ze",
+        "po",
+        "od",
+    }
+)
+_ENGLISH_WORDS = frozenset(
+    {
+        "the",
+        "and",
+        "to",
+        "of",
+        "in",
+        "is",
+        "are",
+        "was",
+        "were",
+        "with",
+        "for",
+        "that",
+        "from",
+        "over",
+        "into",
+        "by",
+        "an",
+        "as",
+        "this",
+        "which",
+        "can",
+        "has",
+        "have",
+    }
+)
+_WORD_RE = re.compile(r"[a-zA-ZąćęłńóśźżĄĆĘŁŃÓŚŹŻ]+")
+
+
+def _guess_language(text: str) -> str:
+    """Proste rozpoznanie PL vs EN/inny, gdy LLM nie był wywołany (np. attack-search)."""
+    if any(ch in _POLISH_CHARS for ch in text):
+        return "pl"
+    if any(ch in _NON_POLISH_CHARS for ch in text):
+        return "en"
+    words = [w.lower() for w in _WORD_RE.findall(text)]
+    en_hits = sum(1 for w in words if w in _ENGLISH_WORDS)
+    pl_hits = sum(1 for w in words if w in _POLISH_WORDS)
+    if en_hits >= 2 and en_hits > pl_hits:
+        return "en"
+    return "pl"
 
 
 class AnalyzeService:
@@ -88,14 +160,21 @@ class AnalyzeService:
         if expansion is not None and request.input_type == InputType.AUTO:
             input_type = expansion.input_type
         reasons: dict[str, str] = {}
+        language = expansion.language if expansion is not None else None
+        guessed_language = language or _guess_language(request.text)
 
         if self._llm is None or not request.use_llm:
+            disabled_message = (
+                "Language model is not configured: showing search results."
+                if guessed_language == "en"
+                else "Model językowy nie jest skonfigurowany: pokazano wyniki wyszukiwania."
+            )
             llm = LLMInfo(
                 status=LLMStatus.DISABLED,
                 model=None,
                 summary=None,
                 message=(
-                    "Model językowy nie jest skonfigurowany: pokazano wyniki wyszukiwania."
+                    disabled_message
                     if request.use_llm
                     else None  # użytkownik sam wybrał samo wyszukiwanie
                 ),
@@ -111,14 +190,20 @@ class AnalyzeService:
                 )
             except LLMError as error:
                 logger.warning("LLM niedostępny, zwracam same wyniki wyszukiwania: %s", error)
+                error_message = (
+                    "Language model is temporarily unavailable: showing search results."
+                    if guessed_language == "en"
+                    else "Model językowy chwilowo nie odpowiada: pokazano wyniki wyszukiwania."
+                )
                 llm = LLMInfo(
                     status=LLMStatus.ERROR,
                     model=self._llm.model,
                     summary=None,
-                    message="Model językowy chwilowo nie odpowiada: pokazano wyniki wyszukiwania.",
+                    message=error_message,
                 )
                 chosen = hits[:FALLBACK_TOP]
             else:
+                language = result.language or language
                 reasons = self._validated(result.selections, {h.id for h in hits})
                 by_id = {h.id: h for h in hits}
                 chosen = [by_id[technique_id] for technique_id in reasons]
@@ -134,6 +219,7 @@ class AnalyzeService:
         return AnalyzeResponse(
             input_type=request.input_type,
             attack_version=found.attack_version,
+            language=language or guessed_language,
             assets=found.assets,
             llm=llm,
             query=self._query_info(expansion),

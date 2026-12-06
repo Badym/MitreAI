@@ -46,6 +46,7 @@ class LLMResult:
     selections: list[Selection]
     summary: str
     model: str
+    language: str | None = None
     tokens_in: int | None = None
     tokens_out: int | None = None
 
@@ -58,6 +59,7 @@ class QueryExpansion:
     input_type: str  # component, threat albo incident
     assets: list[str]  # nazwy typów urządzeń dokładnie z listy MITRE (wymusza je schemat)
     queries: list[str]  # 1-3 zapytania po angielsku, każde o jednym zachowaniu atakującego
+    language: str | None = None
     tokens_in: int | None = None
     tokens_out: int | None = None
 
