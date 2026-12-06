@@ -21,6 +21,7 @@ from app.llm.prompt import (
     SYSTEM_INSTRUCTION,
     build_expand_prompt,
     build_prompt,
+    detect_language,
     expand_schema,
     response_schema,
 )
@@ -59,13 +60,16 @@ class GeminiClient:
         asset_names: list[str],
         history: list[HistoryTurn] | None = None,
     ) -> QueryExpansion:
+        language = detect_language(text)
         config = types.GenerateContentConfig(
             system_instruction=EXPAND_INSTRUCTION,
             response_mime_type="application/json",
-            response_json_schema=expand_schema(asset_names),
+            response_json_schema=expand_schema(asset_names, language=language),
             temperature=0,
         )
-        response = self._generate(build_expand_prompt(text, asset_names, history), config)
+        response = self._generate(
+            build_expand_prompt(text, asset_names, history, language=language), config
+        )
         try:
             data = json.loads(response.text or "")
             allowed = set(asset_names)
@@ -76,6 +80,7 @@ class GeminiClient:
                 input_type=data["input_type"],
                 assets=assets,
                 queries=queries,
+                language=language,
             )
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise LLMError(f"Gemini zwrócił odpowiedź w złym formacie: {error}") from error
@@ -96,13 +101,14 @@ class GeminiClient:
         candidates: list[Candidate],
         history: list[HistoryTurn] | None = None,
     ) -> LLMResult:
+        language = detect_language(text)
         config = types.GenerateContentConfig(
             system_instruction=SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
-            response_json_schema=response_schema(candidates),
+            response_json_schema=response_schema(candidates, language=language),
             temperature=0,  # ta sama odpowiedź na to samo pytanie, na ile model pozwala
         )
-        prompt = build_prompt(text, input_type, candidates, history)
+        prompt = build_prompt(text, input_type, candidates, history, language=language)
         response = self._generate(prompt, config)
         try:
             data = json.loads(response.text or "")
@@ -118,6 +124,7 @@ class GeminiClient:
             selections=selections,
             summary=summary,
             model=self._model,
+            language=language,
             tokens_in=usage.prompt_token_count if usage else None,
             tokens_out=usage.candidates_token_count if usage else None,
         )

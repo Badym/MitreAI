@@ -1,11 +1,11 @@
-"""Etap 4: wyszukiwanie + LLM.
+"""Analiza opisu: wyszukiwanie wektorowe + LLM.
 
     opis użytkownika
         -> LLM, krok 1 (opcjonalny): jak rozumie opis, typy urządzeń, zapytania po angielsku
-        -> wyszukiwanie (etap 2): 20 kandydatów, z wzbogaceniem - z kilku zapytań naraz
-        -> LLM: wybiera 1-5 pasujących i uzasadnia
+        -> wyszukiwanie: 20 kandydatów, z wzbogaceniem - z kilku zapytań naraz (RRF)
+        -> LLM, krok 2: wybiera 0-5 pasujących i uzasadnia
         -> walidacja: tylko ID z listy kandydatów, bez powtórzeń
-        -> dane z bazy ATT&CK: nazwa, taktyki, link, mitygacje
+        -> dane z bazy ATT&CK: nazwa, taktyki, link, detekcje, mitygacje
 
 Gdy LLM nie jest skonfigurowany albo nie odpowie, użytkownik i tak dostaje odpowiedź:
 pierwsze wyniki wyszukiwania, z informacją, że wyjaśnienie jest niedostępne. Gdy zawiedzie
@@ -26,7 +26,7 @@ from app.analyze.schemas import (
 )
 from app.attack.knowledge_base import KnowledgeBase
 from app.llm.base import Candidate, HistoryTurn, LLMClient, LLMError, QueryExpansion
-from app.llm.prompt import MAX_SELECTED
+from app.llm.prompt import MAX_SELECTED, detect_language
 from app.search.schemas import InputType, SearchRequest, SearchResponse, TechniqueHit
 from app.search.service import SearchService
 
@@ -88,14 +88,20 @@ class AnalyzeService:
         if expansion is not None and request.input_type == InputType.AUTO:
             input_type = expansion.input_type
         reasons: dict[str, str] = {}
+        language = detect_language(request.text)
 
         if self._llm is None or not request.use_llm:
+            disabled_message = (
+                "Language model is not configured: showing search results."
+                if language == "en"
+                else "Model językowy nie jest skonfigurowany: pokazano wyniki wyszukiwania."
+            )
             llm = LLMInfo(
                 status=LLMStatus.DISABLED,
                 model=None,
                 summary=None,
                 message=(
-                    "Model językowy nie jest skonfigurowany: pokazano wyniki wyszukiwania."
+                    disabled_message
                     if request.use_llm
                     else None  # użytkownik sam wybrał samo wyszukiwanie
                 ),
@@ -111,11 +117,16 @@ class AnalyzeService:
                 )
             except LLMError as error:
                 logger.warning("LLM niedostępny, zwracam same wyniki wyszukiwania: %s", error)
+                error_message = (
+                    "Language model is temporarily unavailable: showing search results."
+                    if language == "en"
+                    else "Model językowy chwilowo nie odpowiada: pokazano wyniki wyszukiwania."
+                )
                 llm = LLMInfo(
                     status=LLMStatus.ERROR,
                     model=self._llm.model,
                     summary=None,
-                    message="Model językowy chwilowo nie odpowiada: pokazano wyniki wyszukiwania.",
+                    message=error_message,
                 )
                 chosen = hits[:FALLBACK_TOP]
             else:
@@ -134,6 +145,7 @@ class AnalyzeService:
         return AnalyzeResponse(
             input_type=request.input_type,
             attack_version=found.attack_version,
+            language=language,
             assets=found.assets,
             llm=llm,
             query=self._query_info(expansion),

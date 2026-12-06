@@ -1,6 +1,6 @@
 """Interfejs warstwy LLM.
 
-LLM występuje w dwóch krokach, a wyszukiwanie (etap 2) jest pomiędzy nimi:
+LLM występuje w dwóch krokach, a wyszukiwanie wektorowe jest pomiędzy nimi:
 
 1. expand() - przed wyszukiwaniem: zamienia opis użytkownika (potoczny, po polsku, z nazwami
    produktów) na to, czego potrzebuje wyszukiwarka: rodzaj opisu, typy urządzeń z listy MITRE
@@ -10,7 +10,7 @@ LLM występuje w dwóch krokach, a wyszukiwanie (etap 2) jest pomiędzy nimi:
    (zwykle 1-5 z 20), i dla każdej pisze krótkie uzasadnienie w języku użytkownika.
 
 Reszta serwisu zna tylko LLMClient. Gemini to jedna implementacja; lokalny model
-(np. Bielik przez Ollamę) albo NVIDIA to kolejne klasy z tą samą metodą select().
+(np. Bielik przez Ollamę) albo NVIDIA to kolejne klasy z tymi samymi metodami expand() i select().
 """
 
 from dataclasses import dataclass
@@ -46,6 +46,7 @@ class LLMResult:
     selections: list[Selection]
     summary: str
     model: str
+    language: str | None = None
     tokens_in: int | None = None
     tokens_out: int | None = None
 
@@ -58,6 +59,7 @@ class QueryExpansion:
     input_type: str  # component, threat albo incident
     assets: list[str]  # nazwy typów urządzeń dokładnie z listy MITRE (wymusza je schemat)
     queries: list[str]  # 1-3 zapytania po angielsku, każde o jednym zachowaniu atakującego
+    language: str | None = None
     tokens_in: int | None = None
     tokens_out: int | None = None
 
